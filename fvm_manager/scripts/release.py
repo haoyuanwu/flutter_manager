@@ -27,7 +27,7 @@ def parse_version(value):
     return tuple(map(int, match.groups()))
 
 
-def release(root, version, notes, publish=False, *, arm64_only=False, local_macos=False):
+def release(root, version, notes, publish=False, *, local_macos=False):
     wanted = parse_version(version)
     pubspec = root / 'pubspec.yaml'
     source = pubspec.read_text(encoding='utf-8')
@@ -54,8 +54,7 @@ def release(root, version, notes, publish=False, *, arm64_only=False, local_maco
     if notes_file.exists():
         raise ValueError('更新说明文件已存在，未覆盖：' + str(notes_file))
     body = f'# {tag}\n\n' + ''.join(f'{i}. {note.strip()}\n' for i, note in enumerate(notes, 1))
-    packages = '提供 Apple Silicon DMG。' if arm64_only else '提供 Apple Silicon 和 Intel 两个 DMG。'
-    body += (f'\n应用版本：{short}（Build {wanted[3]}）。{packages}\n'
+    body += (f'\n应用版本：{short}（Build {wanted[3]}）。提供 Apple Silicon DMG。\n'
              '\n安装包使用临时签名，未进行 Apple Developer ID 签名或公证。\n')
     message = f'发布 {tag}：' + notes[0].strip()
     print(f'版本：{current.group(1)} → {version}\n标签与 Release 标题：{tag}\n中文提交：{message}\n\n{body}', flush=True)
@@ -78,8 +77,6 @@ def release(root, version, notes, publish=False, *, arm64_only=False, local_maco
     git(root, 'diff', '--cached', '--check')
     git(root, 'commit', '-m', message)
     metadata = []
-    if arm64_only:
-        metadata.append('MacOS-Release: arm64-only')
     if local_macos:
         metadata.append('MacOS-Publish: local')
     tag_message = '\n\n'.join([message, *metadata])
@@ -101,13 +98,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('version', help='经确认的新版本号，例如 1.2.8+14')
     parser.add_argument('--note', action='append', required=True, help='一条更新要点，可重复传入；自动编号')
-    parser.add_argument('--arm64-only', action='store_true', help='本次仅发布 Apple Silicon DMG')
     parser.add_argument('--local-macos', action='store_true', help='标记为 macOS 本机打包上传，跳过云端发布')
     parser.add_argument('--publish', action='store_true', help='更新版本、中文提交、原子推送 main 和版本标签')
     args = parser.parse_args()
     try:
         release(pathlib.Path(__file__).resolve().parents[1], args.version, args.note, args.publish,
-                arm64_only=args.arm64_only, local_macos=args.local_macos)
+                local_macos=args.local_macos)
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         print(f'发布已停止：{error}', file=sys.stderr)
         if isinstance(error, subprocess.CalledProcessError):

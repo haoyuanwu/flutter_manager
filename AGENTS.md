@@ -24,7 +24,7 @@ python3 scripts/release.py 1.2.12+18 --note "新增功能说明" --note "优化�
 | 入口 | 用途 |
 | --- | --- |
 | `fvm_manager/scripts/release.py` | 本地版本/Git 检查、预览、中文提交与推送，触发云端发布 |
-| `.github/workflows/release-macos.yml` | 云端测试、macOS Release 构建、双架构 DMG 打包、上传、下载校验 |
+| `.github/workflows/release-macos.yml` | 云端测试、macOS Release 构建、Apple Silicon DMG 打包、上传、下载校验 |
 | `fvm_manager/scripts/package_macos_release.py` | macOS 本地或 CI 打包 DMG；不负责上传。仅在明确需要本地打包时运行 |
 | `fvm_manager/scripts/verify_github_release.py` | CI 上传后的 Release 标题、附件及下载 SHA-256 校验 |
 | `fvm_manager/scripts/package_windows_release.ps1` | 在 Windows 构建、打包、补传同版本安装包；支持恢复上传，参数见发布文档 |
@@ -40,7 +40,8 @@ python3 scripts/release.py 1.2.12+18 --note "新增功能说明" --note "优化�
 
 - 已有提交/标签/Release 时先核实实际状态，按文档恢复，不要重复执行新版本发布入口、强推、移动已发布标签或擅自覆盖附件。
 - Windows 一键构建上传与 `-UploadOnly` 恢复优先复用现有 PowerShell 脚本，不重写上传逻辑；只能在 Windows 环境构建 Windows 安装包。
-- macOS 默认通过 GitHub Actions 生成 Apple Silicon / Intel 两个 DMG；无需本地再构建一次。当前签名为临时签名，不宣称已完成 Developer ID 签名或公证。
+- 后续 macOS 发版只打包并上传 Apple Silicon（arm64）DMG，本机和 GitHub Actions 都不生成或补传 Intel（x86_64）DMG。保留历史 Release 的附件。Windows 安装包仍走原有独立流程。
+- macOS 默认通过 GitHub Actions 打包；明确要求本机发布时使用文档中的本机流程。当前签名为临时签名，不宣称已完成 Developer ID 签名或公证。
 - 最终回复提供 Release 链接、产物平台和 `1. 2. 3.` 更新要点；如有未完成的平台或步骤，明确列出。
 
 ## 维护约定

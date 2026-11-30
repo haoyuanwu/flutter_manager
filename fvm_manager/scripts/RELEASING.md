@@ -1,6 +1,6 @@
 # 一条命令发布 macOS 版本
 
-日常发版不再重复本地和 CI 的完整验证。默认由 GitHub Actions 统一执行一次测试、Release 构建、双架构 DMG 打包、签名校验、上传和附件下载校验。
+日常发版不再重复本地和 CI 的完整验证。默认由 GitHub Actions 统一执行一次测试、Release 构建、Apple Silicon DMG 打包、签名校验、上传和附件下载校验。
 
 ## 使用方法
 
@@ -15,7 +15,7 @@ python3 scripts/release.py 1.2.8+14 \
   --note "修复已知问题"
 ```
 
-只发 Apple Silicon 时，在预览和发布命令中都添加 `--arm64-only`。脚本会在该版本的标签注释中记录架构，CI 按该配置打包、上传并校验附件。
+macOS 新版本只发布 Apple Silicon（arm64）DMG。历史 Release 的 Intel 安装包继续保留。
 
 预览只读取本地状态，不改文件、不提交、不推送。确认后，在同一命令末尾添加 `--publish`，脚本将：
 
@@ -103,7 +103,7 @@ py -3 -m unittest discover -s scripts/tests -v
 ## 验证分工
 
 - 本地：仅做 Git / 版本 / 更新说明检查，通常数秒；不重复构建和运行全套测试。
-- CI：全量测试一次，构建一次，默认提取 arm64 和 x86_64，并生成 DMG 和 SHA256SUMS.txt。指定 `--arm64-only` 时仅提取 arm64。
+- CI：全量测试一次，构建一次，生成 arm64 DMG 和 SHA256SUMS.txt。
 - 上传后：自动确认版本号标题、附件列表，并实际下载本次发布的安装包核对 SHA-256。
 - Actions 成功后再向用户报告发布完成，附 Release 链接与编号更新要点。
 
@@ -133,7 +133,6 @@ flutter build macos --release --no-pub
 python3 scripts/package_macos_release.py
 ```
 
-`--arm64-only` 与本机模式一起使用时，打包命令前加 `MACOS_RELEASE_ARM64_ONLY=1`。
 用已登录的 `gh` 创建 Release，指定 `--verify-tag`，标题仅使用标签名，
 通过 `--notes-file` 使用生成的更新说明，并附上本次生成的 DMG 和
 `build/release/SHA256SUMS.txt`。如上传失败，先确认已有 Release 和附件，再恢复上传。

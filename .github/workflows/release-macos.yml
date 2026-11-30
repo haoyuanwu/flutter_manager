@@ -32,9 +32,6 @@ jobs:
           git fetch --no-tags origin "refs/tags/$RELEASE_TAG:$metadata_ref"
           test "$(git rev-parse "$metadata_ref^{commit}")" = "$(git rev-parse HEAD)"
           tag_body="$(git for-each-ref --format='%(contents:body)' "$metadata_ref")"
-          if grep -Fxq 'MacOS-Release: arm64-only' <<< "$tag_body"; then
-            echo "MACOS_RELEASE_ARM64_ONLY=1" >> "$GITHUB_ENV"
-          fi
           if grep -Fxq 'MacOS-Publish: local' <<< "$tag_body"; then
             echo "local=true" >> "$GITHUB_OUTPUT"
           fi
@@ -75,12 +72,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          package_base="build/release/Flutter-Manager-${RELEASE_TAG#v}"
-          packages=("$package_base-arm64.dmg")
-          if [[ "${MACOS_RELEASE_ARM64_ONLY:-}" != 1 ]]; then
-            packages+=("$package_base-x86_64.dmg")
-          fi
-          gh release create "$RELEASE_TAG" --verify-tag --title "$RELEASE_TAG" --notes-file "RELEASE_NOTES_$RELEASE_TAG.md" "${packages[@]}" build/release/SHA256SUMS.txt
+          package="build/release/Flutter-Manager-${RELEASE_TAG#v}-arm64.dmg"
+          gh release create "$RELEASE_TAG" --verify-tag --title "$RELEASE_TAG" --notes-file "RELEASE_NOTES_$RELEASE_TAG.md" "$package" build/release/SHA256SUMS.txt
       - name: Verify published release and downloads
         if: steps.release-settings.outputs.local != 'true'
         env:
