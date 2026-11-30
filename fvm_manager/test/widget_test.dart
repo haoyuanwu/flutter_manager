@@ -307,6 +307,7 @@ class _AllConsoleTabsController extends FvmController {
         id: 'run::/tmp/project-a',
         projectPath: '/tmp/project-a',
         title: '运行',
+        running: true,
       ),
       const ConsoleTabInfo(
         id: 'build::/tmp/project-b',
@@ -920,11 +921,28 @@ void main() {
     await tester.pump();
     expect(find.text('项目 A · 运行'), findsOneWidget);
     expect(find.text('项目 B · 构建'), findsOneWidget);
-    final tabList = tester.widget<ListView>(
-      find.byKey(const ValueKey('console-tabs-horizontal-scroll')),
+    final tabListFinder = find.byKey(
+      const ValueKey('console-tabs-horizontal-scroll'),
     );
+    final tabList = tester.widget<ListView>(tabListFinder);
+    final scrollController = tabList.controller!;
     expect(tabList.scrollDirection, Axis.horizontal);
-    expect(tabList.controller!.position.maxScrollExtent, greaterThan(0));
+    expect(scrollController.position.maxScrollExtent, greaterThan(0));
+    expect(
+      find.descendant(of: tabListFinder, matching: find.byType(RawScrollbar)),
+      findsNothing,
+    );
+    await tester.ensureVisible(tabListFinder);
+    await tester.pumpAndSettle();
+    await tester.drag(
+      tabListFinder,
+      const Offset(-300, 0),
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pumpAndSettle();
+    expect(scrollController.offset, greaterThan(0));
+    scrollController.jumpTo(0);
+    await tester.pumpAndSettle();
 
     await tester.ensureVisible(find.text('项目 B · 构建'));
     await tester.tap(find.text('项目 B · 构建'));
@@ -945,6 +963,18 @@ void main() {
     expect(afterClose.selectedConsoleTabId, 'history::0');
     expect(afterClose.selectedManagedProjectPath, '/tmp/project-a');
     expect(afterClose.commandLog, isEmpty);
+
+    await tester.pumpAndSettle();
+    final clearTabs = find.byWidgetPredicate(
+      (widget) => widget is IconButton && widget.tooltip == '清除已停止的标签',
+    );
+    await tester.tap(clearTabs);
+    await tester.pumpAndSettle();
+    final afterClear = container.read(fvmControllerProvider);
+    expect(afterClear.consoleTabs.single.id, 'run::/tmp/project-a');
+    expect(afterClear.consoleTabs.single.running, isTrue);
+    expect(afterClear.selectedConsoleTabId, 'run::/tmp/project-a');
+    expect(tester.widget<IconButton>(clearTabs).onPressed, isNull);
   });
 
   test('stop waits for a process that is still starting', () async {
@@ -1023,6 +1053,17 @@ void main() {
     expect(find.text('安装 FVM'), findsWidgets);
     expect(find.text('选择文件夹'), findsOneWidget);
     expect(find.text('选择程序文件'), findsOneWidget);
+    final dialog = find.byType(AlertDialog);
+    final windowsPath = find.textContaining(r'%LOCALAPPDATA%\Pub\Cache\bin');
+    final macPath = find.textContaining('/opt/homebrew/bin');
+    expect(
+      find.descendant(of: dialog, matching: windowsPath),
+      Platform.isWindows ? findsOneWidget : findsNothing,
+    );
+    expect(
+      find.descendant(of: dialog, matching: macPath),
+      Platform.isMacOS ? findsOneWidget : findsNothing,
+    );
   });
 
   testWidgets('collapses project list when window is narrow', (tester) async {

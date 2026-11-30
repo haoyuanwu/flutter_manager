@@ -153,7 +153,7 @@ class ProcessRunner {
       }
     }
     if (gracefulStop != null && await gracefulStop(process)) return;
-    await _killProcessTree(process);
+    await terminate(process);
   }
 
   Future<void> stopAll() async {
@@ -162,7 +162,7 @@ class ProcessRunner {
     }
   }
 
-  Future<void> _killProcessTree(Process process) async {
+  static Future<void> terminate(Process process) async {
     if (Platform.isWindows) {
       await Process.run('taskkill', [
         '/PID',

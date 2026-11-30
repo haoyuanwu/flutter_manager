@@ -696,10 +696,11 @@ class FvmController extends Notifier<FvmState> {
           ? (await openFile(
               confirmButtonText: '选择 fvm 程序',
               acceptedTypeGroups: [
-                const XTypeGroup(
-                  label: 'FVM 可执行文件',
-                  extensions: ['exe', 'bat', 'cmd'],
-                ),
+                if (Platform.isWindows)
+                  const XTypeGroup(
+                    label: 'FVM 可执行文件',
+                    extensions: ['exe', 'bat', 'cmd'],
+                  ),
                 const XTypeGroup(label: '全部文件'),
               ],
             ))?.path
@@ -2070,23 +2071,43 @@ class FvmController extends Notifier<FvmState> {
     } finally {
       _closingConsoleTabIds.remove(tabId);
     }
-    if (_consoleTabById(tabId) == null) return;
-    _closedConsoleTabIds.add(tabId);
-    final removedIndex = state.consoleTabs.indexWhere(
-      (item) => item.id == tabId,
-    );
-    final tabs = state.consoleTabs.where((item) => item.id != tabId).toList();
-    _commandLogs.remove(tabId);
-    _removeRunMetadata(tabId);
-    unawaited(ConsoleWindowService.instance.close(tabId));
+    if (_consoleTabById(tabId) != null) _removeConsoleTabs({tabId});
+  }
+
+  void clearStoppedConsoleTabs() {
+    final stoppedIds = {
+      for (final tab in state.consoleTabs)
+        if (!tab.running &&
+            !_activeCommandTasks.containsKey(tab.id) &&
+            !_closingConsoleTabIds.contains(tab.id))
+          tab.id,
+    };
+    if (stoppedIds.isNotEmpty) _removeConsoleTabs(stoppedIds);
+  }
+
+  void _removeConsoleTabs(Set<String> tabIds) {
     final selected = state.selectedConsoleTabId;
-    final nextSelected = selected == tabId && tabs.isNotEmpty
-        ? tabs[removedIndex.clamp(0, tabs.length - 1)].id
+    final selectionRemoved = tabIds.contains(selected);
+    final tabs = <ConsoleTabInfo>[];
+    var replacementIndex = 0;
+    for (final tab in state.consoleTabs) {
+      if (tabIds.contains(tab.id)) {
+        _closedConsoleTabIds.add(tab.id);
+        _commandLogs.remove(tab.id);
+        _removeRunMetadata(tab.id);
+        unawaited(ConsoleWindowService.instance.close(tab.id));
+      } else {
+        tabs.add(tab);
+      }
+      if (tab.id == selected) replacementIndex = tabs.length;
+    }
+    final nextSelected = selectionRemoved && tabs.isNotEmpty
+        ? tabs[replacementIndex.clamp(0, tabs.length - 1)].id
         : null;
     state = state.copyWith(
       consoleTabs: tabs,
-      selectedConsoleTabId: selected == tabId ? null : selected,
-      commandLog: selected == tabId ? '' : state.commandLog,
+      selectedConsoleTabId: selectionRemoved ? null : selected,
+      commandLog: selectionRemoved ? '' : state.commandLog,
     );
     if (nextSelected != null) selectConsoleTab(nextSelected);
   }
@@ -4043,15 +4064,25 @@ class FvmController extends Notifier<FvmState> {
         );
   }
 
+  bool _loadingDevicesOnce = false;
+
   Future<void> _loadDevicesOnce(String path) async {
+    if (_loadingDevicesOnce) return;
+    _loadingDevicesOnce = true;
     try {
       final devices = await ref.read(fvmServiceProvider).listDevices(path);
-      if (state.selectedManagedProjectPath == path) _applyDevices(devices);
+      if (ref.mounted && state.selectedManagedProjectPath == path) {
+        _applyDevices(devices);
+      }
     } catch (error) {
-      state = state.copyWith(
-        devicesLoading: false,
-        errorMessage: _message(error),
-      );
+      if (ref.mounted && state.selectedManagedProjectPath == path) {
+        state = state.copyWith(
+          devicesLoading: false,
+          errorMessage: _message(error),
+        );
+      }
+    } finally {
+      _loadingDevicesOnce = false;
     }
   }
 

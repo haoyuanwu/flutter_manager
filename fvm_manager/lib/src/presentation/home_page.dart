@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter_manager/src/data/build_directory_watcher.dart';
 import 'package:flutter_manager/src/data/environment_diagnostics_service.dart';
@@ -17,6 +18,7 @@ import '../domain/models.dart';
 import '../domain/project_models.dart';
 import '../data/log_service.dart';
 import '../data/flutter_startup_lock_service.dart';
+import '../data/fvm_service.dart';
 import '../data/distribution_service.dart';
 import '../data/external_opener.dart';
 import '../data/local_project_service.dart';
@@ -330,13 +332,11 @@ class _HomePageState extends ConsumerState<HomePage> {
       builder: (dialogContext) => AlertDialog(
         icon: const Icon(Icons.hub_outlined, color: Colors.orange),
         title: const Text('未检测到 FVM'),
-        content: const SizedBox(
+        content: SizedBox(
           width: 430,
           child: Text(
-            '点击“安装 FVM”可由软件自动选择当前系统可用的安装方式；如果已经安装但应用没有识别到，'
-            '可以选择 FVM 文件夹，或直接选择 fvm 程序文件。Windows 常见程序目录：'
-            'C:\\Users\\<用户名>\\AppData\\Local\\Pub\\Cache\\bin。'
-            'D:\\fvm 这类 Flutter SDK 缓存也可选择，软件会尝试定位对应程序。',
+            '点击“安装 FVM”可按当前系统自动安装。'
+            '如果已安装，${FvmService.localExecutableGuidance}',
           ),
         ),
         actions: [

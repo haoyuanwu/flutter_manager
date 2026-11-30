@@ -3458,41 +3458,63 @@ class _ConsoleTabBarState extends State<_ConsoleTabBar> {
         color: _ConsoleTabBar._bg,
         borderRadius: BorderRadius.circular(8),
       ),
-      padding: const EdgeInsets.only(left: 4, right: 4, top: 3, bottom: 9),
-      child: Scrollbar(
-        controller: _scrollController,
-        thumbVisibility: true,
-        child: ListView.separated(
-          key: const ValueKey('console-tabs-horizontal-scroll'),
-          controller: _scrollController,
-          scrollDirection: Axis.horizontal,
-          itemCount: tabs.length,
-          separatorBuilder: (_, _) => const SizedBox(width: 6),
-          itemBuilder: (context, index) {
-            final tab = tabs[index];
-            final selected = tab.id == state.selectedConsoleTabId;
-            final projectName =
-                state.managedProjects
-                    .where((project) => project.path == tab.projectPath)
-                    .firstOrNull
-                    ?.displayName ??
-                tab.projectPath.split(Platform.pathSeparator).last;
-            return _ConsoleTabChip(
-              key: ValueKey(tab.id),
-              title: tab.deviceName == null
-                  ? '$projectName · ${tab.title}'
-                  : '${tab.deviceName} · $projectName',
-              running: tab.running,
-              selected: selected,
-              onSelect: () => widget.controller.selectConsoleTab(tab.id),
-              onOpen: () {
-                widget.controller.selectConsoleTab(tab.id);
-                unawaited(widget.controller.openConsoleTabWindow(tab.id));
-              },
-              onClose: () => widget.controller.closeConsoleTab(tab.id),
-            );
-          },
-        ),
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: ScrollConfiguration(
+              behavior: ScrollConfiguration.of(context).copyWith(
+                scrollbars: false,
+                dragDevices: {
+                  ...ScrollConfiguration.of(context).dragDevices,
+                  PointerDeviceKind.mouse,
+                },
+              ),
+              child: ListView.separated(
+                key: const ValueKey('console-tabs-horizontal-scroll'),
+                controller: _scrollController,
+                scrollDirection: Axis.horizontal,
+                itemCount: tabs.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 6),
+                itemBuilder: (context, index) {
+                  final tab = tabs[index];
+                  final selected = tab.id == state.selectedConsoleTabId;
+                  final projectName =
+                      state.managedProjects
+                          .where((project) => project.path == tab.projectPath)
+                          .firstOrNull
+                          ?.displayName ??
+                      tab.projectPath.split(Platform.pathSeparator).last;
+                  return _ConsoleTabChip(
+                    key: ValueKey(tab.id),
+                    title: tab.deviceName == null
+                        ? '$projectName · ${tab.title}'
+                        : '${tab.deviceName} · $projectName',
+                    running: tab.running,
+                    selected: selected,
+                    onSelect: () => widget.controller.selectConsoleTab(tab.id),
+                    onOpen: () {
+                      widget.controller.selectConsoleTab(tab.id);
+                      unawaited(widget.controller.openConsoleTabWindow(tab.id));
+                    },
+                    onClose: () => widget.controller.closeConsoleTab(tab.id),
+                  );
+                },
+              ),
+            ),
+          ),
+          const SizedBox(width: 4),
+          IconButton(
+            tooltip: '清除已停止的标签',
+            icon: const Icon(Icons.cleaning_services_outlined, size: 16),
+            color: _ConsoleTabBar._textIdle,
+            disabledColor: _ConsoleTabBar._closeIdle,
+            visualDensity: VisualDensity.compact,
+            onPressed: tabs.any((tab) => !tab.running)
+                ? widget.controller.clearStoppedConsoleTabs
+                : null,
+          ),
+        ],
       ),
     );
   }

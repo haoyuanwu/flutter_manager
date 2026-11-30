@@ -118,6 +118,26 @@ python3 scripts/package_macos_release.py
 
 输出在 `build/release/`。已有同名包时脚本会拒绝覆盖，请先移动或归档旧包。不要为了发布重复执行本地打包和 CI 打包。
 
+## 明确要求在 macOS 本地发布
+
+对已确认的版本，预览和发布时都给 `scripts/release.py` 添加 `--local-macos`。
+它仍负责中文提交和原子推送。带此标记的标签仅由 Actions 读取发布设置，本机负责构建和上传。
+在 `fvm_manager` 目录按顺序运行：
+
+```sh
+npm ci --prefix mcp_server
+npm run build --prefix mcp_server
+npm run bundle --prefix mcp_server
+flutter pub get
+flutter build macos --release --no-pub
+python3 scripts/package_macos_release.py
+```
+
+`--arm64-only` 与本机模式一起使用时，打包命令前加 `MACOS_RELEASE_ARM64_ONLY=1`。
+用已登录的 `gh` 创建 Release，指定 `--verify-tag`，标题仅使用标签名，
+通过 `--notes-file` 使用生成的更新说明，并附上本次生成的 DMG 和
+`build/release/SHA256SUMS.txt`。如上传失败，先确认已有 Release 和附件，再恢复上传。
+
 ## 失败恢复
 
 推送失败时本地提交和标签会保留，脚本不会重置工作区。查明原因后可重新执行对应的 `git push --atomic`；不要删除、移动已发布标签。

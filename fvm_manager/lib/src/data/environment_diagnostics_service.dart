@@ -117,12 +117,12 @@ class EnvironmentDiagnosticsService {
           title: '未检测到 FVM',
           detail: [
             result.output.trim().isEmpty ? result.error : result.output.trim(),
-            '已搜索 fvm / fvm.exe / fvm.bat / fvm.cmd 及 Pub Cache、FVM 缓存等常见目录。',
+            '已在 PATH、Pub Cache 和 FVM 等常见目录中查找 '
+                "${FvmService.executableNames.join(' / ')}。",
           ].where((line) => line.trim().isNotEmpty).join('\n'),
           suggestion:
-              '请安装 FVM，或点击“选择本地 FVM”。可选：fvm.exe/fvm.bat 所在目录、'
-              '其上级目录（自动找 bin\\），或直接选中可执行文件。'
-              'Windows 示例：C:\\Users\\<用户名>\\AppData\\Local\\Pub\\Cache\\bin',
+              '请安装 FVM，或选择本地程序。'
+              '${FvmService.localExecutableGuidance}',
         ),
       );
     }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_manager/src/data/project_repository.dart';
@@ -19,6 +21,7 @@ class _Repository extends ProjectRepository {
 class _Monitor extends FlutterDeviceMonitor {
   _Monitor() : super(FvmService(PubEnvironmentService()));
   void Function(List<Map<String, String>>)? emit;
+  void Function(Object)? fail;
   @override
   bool get isRunning => true;
   @override
@@ -28,6 +31,20 @@ class _Monitor extends FlutterDeviceMonitor {
     required void Function(Object) onError,
   }) async {
     emit = onDevices;
+    fail = onError;
+  }
+}
+
+class _DeviceService extends FvmService {
+  _DeviceService() : super(PubEnvironmentService());
+
+  final requests = <Completer<List<Map<String, String>>>>[];
+
+  @override
+  Future<List<Map<String, String>>> listDevices(String projectPath) {
+    final request = Completer<List<Map<String, String>>>();
+    requests.add(request);
+    return request.future;
   }
 }
 
@@ -50,6 +67,35 @@ class _Controller extends FvmController {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('repeated daemon errors share one fallback device scan', () async {
+    final monitor = _Monitor();
+    final service = _DeviceService();
+    final container = ProviderContainer(
+      overrides: [
+        fvmControllerProvider.overrideWith(_Controller.new),
+        flutterDeviceMonitorProvider.overrideWithValue(monitor),
+        fvmServiceProvider.overrideWithValue(service),
+      ],
+    );
+    addTearDown(container.dispose);
+    await container.read(fvmControllerProvider.notifier).loadDevices();
+
+    final error = StateError('daemon unavailable');
+    monitor.fail!(error);
+    monitor.fail!(error);
+    expect(service.requests, hasLength(1));
+
+    service.requests.single.completeError(TimeoutException('scan hung'));
+    await Future<void>.delayed(Duration.zero);
+    monitor.fail!(error);
+    expect(service.requests, hasLength(2));
+    const devices = [
+      {'id': 'phone'},
+    ];
+    service.requests.last.complete(devices);
+    await Future<void>.delayed(Duration.zero);
+    expect(container.read(fvmControllerProvider).devices, devices);
+  });
   test(
     'legacy config defaults to automatic and device survives serialization',
     () {

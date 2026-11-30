@@ -27,7 +27,7 @@ def parse_version(value):
     return tuple(map(int, match.groups()))
 
 
-def release(root, version, notes, publish=False, *, arm64_only=False):
+def release(root, version, notes, publish=False, *, arm64_only=False, local_macos=False):
     wanted = parse_version(version)
     pubspec = root / 'pubspec.yaml'
     source = pubspec.read_text(encoding='utf-8')
@@ -59,6 +59,8 @@ def release(root, version, notes, publish=False, *, arm64_only=False):
              '\n安装包使用临时签名，未进行 Apple Developer ID 签名或公证。\n')
     message = f'发布 {tag}：' + notes[0].strip()
     print(f'版本：{current.group(1)} → {version}\n标签与 Release 标题：{tag}\n中文提交：{message}\n\n{body}', flush=True)
+    if local_macos:
+        print('发布方式：在本机打包并上传 macOS 安装包。')
     if not publish:
         print('仅预览，未修改文件、提交、打标签或推送。确认后追加 --publish。')
         return
@@ -75,11 +77,20 @@ def release(root, version, notes, publish=False, *, arm64_only=False):
     git(root, 'add', '--', str(pubspec), str(notes_file))
     git(root, 'diff', '--cached', '--check')
     git(root, 'commit', '-m', message)
-    tag_message = message + '\n\nMacOS-Release: arm64-only' if arm64_only else message
+    metadata = []
+    if arm64_only:
+        metadata.append('MacOS-Release: arm64-only')
+    if local_macos:
+        metadata.append('MacOS-Publish: local')
+    tag_message = '\n\n'.join([message, *metadata])
     git(root, 'tag', '-a', tag, '-m', tag_message)
     git(root, 'push', '--atomic', 'origin', 'HEAD:refs/heads/main', 'refs/tags/' + tag)
-    print('已推送，GitHub Actions 将完成测试、打包、上传和下载校验。\n'
-          '请在 Actions 成功后确认 Release；推送成功不代表发布已完成。', flush=True)
+    if local_macos:
+        print('已推送本机发布标签，请在本机打包并上传安装包。', flush=True)
+    else:
+        print('已推送，GitHub Actions 将完成测试、打包、上传和下载校验。\n'
+              '请在 Actions 成功后确认 Release；推送成功不代表发布已完成。', flush=True)
+
 
 
 def main():
@@ -91,11 +102,12 @@ def main():
     parser.add_argument('version', help='经确认的新版本号，例如 1.2.8+14')
     parser.add_argument('--note', action='append', required=True, help='一条更新要点，可重复传入；自动编号')
     parser.add_argument('--arm64-only', action='store_true', help='本次仅发布 Apple Silicon DMG')
+    parser.add_argument('--local-macos', action='store_true', help='标记为 macOS 本机打包上传，跳过云端发布')
     parser.add_argument('--publish', action='store_true', help='更新版本、中文提交、原子推送 main 和版本标签')
     args = parser.parse_args()
     try:
         release(pathlib.Path(__file__).resolve().parents[1], args.version, args.note, args.publish,
-                arm64_only=args.arm64_only)
+                arm64_only=args.arm64_only, local_macos=args.local_macos)
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         print(f'发布已停止：{error}', file=sys.stderr)
         if isinstance(error, subprocess.CalledProcessError):

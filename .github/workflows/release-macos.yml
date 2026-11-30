@@ -20,27 +20,8 @@ jobs:
         working-directory: fvm_manager
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: fvm_manager/mcp_server/package-lock.json
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.47.7'
-          channel: stable
-          cache: true
-      - name: Build bundled MCP server
-        run: |
-          npm ci --prefix mcp_server
-          npm run build --prefix mcp_server
-          npm run bundle --prefix mcp_server
-      - name: Resolve dependencies and test
-        run: |
-          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/tests
-          flutter pub get
-          flutter test --no-pub
-      - name: Check tag, application version and architectures
+      - name: Check tag, application version and release settings
+        id: release-settings
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
@@ -54,11 +35,41 @@ jobs:
           if grep -Fxq 'MacOS-Release: arm64-only' <<< "$tag_body"; then
             echo "MACOS_RELEASE_ARM64_ONLY=1" >> "$GITHUB_ENV"
           fi
+          if grep -Fxq 'MacOS-Publish: local' <<< "$tag_body"; then
+            echo "local=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@v4
+        if: steps.release-settings.outputs.local != 'true'
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: fvm_manager/mcp_server/package-lock.json
+      - uses: subosito/flutter-action@v2
+        if: steps.release-settings.outputs.local != 'true'
+        with:
+          flutter-version: '3.47.7'
+          channel: stable
+          cache: true
+      - name: Build bundled MCP server
+        if: steps.release-settings.outputs.local != 'true'
+        run: |
+          npm ci --prefix mcp_server
+          npm run build --prefix mcp_server
+          npm run bundle --prefix mcp_server
+      - name: Resolve dependencies and test
+        if: steps.release-settings.outputs.local != 'true'
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/tests
+          flutter pub get
+          flutter test --no-pub
       - name: Build macOS release
+        if: steps.release-settings.outputs.local != 'true'
         run: flutter build macos --release --no-pub
       - name: Package DMG
+        if: steps.release-settings.outputs.local != 'true'
         run: python3 scripts/package_macos_release.py
       - name: Publish GitHub release
+        if: steps.release-settings.outputs.local != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -71,6 +82,7 @@ jobs:
           fi
           gh release create "$RELEASE_TAG" --verify-tag --title "$RELEASE_TAG" --notes-file "RELEASE_NOTES_$RELEASE_TAG.md" "${packages[@]}" build/release/SHA256SUMS.txt
       - name: Verify published release and downloads
+        if: steps.release-settings.outputs.local != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

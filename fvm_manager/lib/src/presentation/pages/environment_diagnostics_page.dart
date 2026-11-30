@@ -287,10 +287,8 @@ class _FvmRequiredCard extends StatelessWidget {
                 const SizedBox(height: 6),
                 Text(
                   '运行、构建、Pub Get、Clean、DevTools、Flutter 版本管理等功能都依赖 FVM。'
-                  '点击“安装 FVM”可自动安装，也可选择本地 FVM。'
-                  '路径选到「fvm.exe / fvm.bat 所在目录」或其上一级即可'
-                  '（Windows 通常是 C:\\Users\\<用户名>\\AppData\\Local\\Pub\\Cache\\bin）。'
-                  '也可选择 D:\\fvm 这类 Flutter SDK 缓存目录，软件会尝试寻找 FVM 程序。',
+                  '点击“安装 FVM”可按当前系统自动安装。'
+                  '${FvmService.localExecutableGuidance}',
                   style: TextStyle(
                     color: AppPalette.of(context).warningText,
                     height: 1.45,

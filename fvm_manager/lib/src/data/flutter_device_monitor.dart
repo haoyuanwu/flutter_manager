@@ -16,7 +16,7 @@ class FlutterDeviceMonitor {
   Timer? _restartTimer;
   int _generation = 0;
   int _requestId = 0;
-  final Set<int> _deviceSnapshotRequestIds = {};
+  int? _deviceSnapshotRequestId;
   bool _refreshing = false;
   bool _hasSnapshot = false;
   String? _projectPath;
@@ -45,7 +45,8 @@ class FlutterDeviceMonitor {
     try {
       final process = await _fvmService.startFlutterCommand(
         projectPath: projectPath,
-        arguments: const ['daemon', '--machine'],
+        // The daemon already speaks JSON-RPC and does not accept --machine.
+        arguments: const ['daemon'],
       );
       if (generation != _generation) {
         process.kill();
@@ -131,7 +132,8 @@ class FlutterDeviceMonitor {
           continue;
         }
         final responseId = message['id'];
-        if (responseId is int && _deviceSnapshotRequestIds.remove(responseId)) {
+        if (responseId is int && responseId == _deviceSnapshotRequestId) {
+          _deviceSnapshotRequestId = null;
           final result = message['result'];
           if (result is List<dynamic>) {
             final snapshot = <String, Map<String, String>>{};
@@ -143,6 +145,8 @@ class FlutterDeviceMonitor {
               ..clear()
               ..addAll(snapshot);
             _hasSnapshot = true;
+          } else if (message['error'] case final error?) {
+            _onError?.call(Exception(error));
           }
           if (_hasSnapshot) _emit(onDevices);
         }
@@ -178,13 +182,13 @@ class FlutterDeviceMonitor {
   }
 
   Future<void> refresh() async {
-    if (_refreshing) return;
+    if (_refreshing || _deviceSnapshotRequestId != null) return;
     final input = _process?.stdin;
     if (input == null) return;
     _refreshing = true;
     try {
       final requestId = ++_requestId;
-      _deviceSnapshotRequestIds.add(requestId);
+      _deviceSnapshotRequestId = requestId;
       input.writeln(
         jsonEncode([
           {'id': requestId, 'method': 'device.getDevices'},
@@ -192,6 +196,7 @@ class FlutterDeviceMonitor {
       );
       await input.flush();
     } on Object {
+      _deviceSnapshotRequestId = null;
       // 进程退出回调会负责重连。
     } finally {
       _refreshing = false;
@@ -224,7 +229,7 @@ class FlutterDeviceMonitor {
     _process?.kill();
     _process = null;
     _refreshing = false;
-    _deviceSnapshotRequestIds.clear();
+    _deviceSnapshotRequestId = null;
     _devices.clear();
   }
 

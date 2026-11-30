@@ -4,6 +4,7 @@ import 'dart:io';
 
 import '../domain/models.dart';
 import 'external_opener.dart';
+import 'process_runner.dart';
 import 'pub_environment_service.dart';
 import 'startup_log.dart';
 
@@ -132,9 +133,20 @@ class FvmService {
   }
 
   /// Windows 上 FVM 可能以 .exe / .bat / .cmd 或无扩展名安装。
-  List<String> get _fvmExecutableNames => Platform.isWindows
+  static List<String> get executableNames => Platform.isWindows
       ? const ['fvm.exe', 'fvm.bat', 'fvm.cmd', 'fvm']
       : const ['fvm'];
+
+  static String get localExecutableGuidance {
+    final name = Platform.isWindows ? 'fvm.exe、fvm.bat 或 fvm.cmd' : 'fvm';
+    final directories = Platform.isWindows
+        ? r'%LOCALAPPDATA%\Pub\Cache\bin'
+        : Platform.isMacOS
+        ? '~/.pub-cache/bin、/opt/homebrew/bin 或 /usr/local/bin'
+        : '~/.pub-cache/bin 或 ~/fvm/bin';
+    return '请选择 $name 程序文件、所在文件夹，或包含 bin 的上一级文件夹。'
+        '常见程序目录为 $directories。';
+  }
 
   /// 尝试运行指定路径的 FVM，成功返回版本号，失败返回 null。
   Future<String?> _tryExecutable(String candidate) async {
@@ -226,7 +238,7 @@ class FvmService {
     //   <dir>/bin/fvm.bat      （Pub\\Cache）
     //   <dir>/../bin/fvm.bat   （误选了 versions 等相邻目录时的兜底）
     final parent = File(normalized).parent.path;
-    for (final name in _fvmExecutableNames) {
+    for (final name in executableNames) {
       candidates.addAll([
         '$normalized$separator$name',
         '$normalized${separator}bin$separator$name',
@@ -270,26 +282,19 @@ class FvmService {
         return version;
       }
     }
-    final names = _fvmExecutableNames.join(' / ');
-    final example =
-        '示例：C:\\Users\\<用户名>\\AppData\\Local\\Pub\\Cache\\bin'
-        '（或其上级 Pub\\Cache，也可直接选中 fvm.bat）。';
+    final names = executableNames.join(' / ');
     if (!foundAny && looksLikeCache) {
       throw Exception(
         '已识别到 Flutter SDK 缓存，但没有找到可运行的 FVM 程序。\n'
-        '请改为选择 fvm.exe / fvm.bat 所在文件夹，通常是 '
-        '%LOCALAPPDATA%\\Pub\\Cache\\bin。\n$example',
+        '$localExecutableGuidance',
       );
     }
-    throw Exception(
-      failure?.isNotEmpty == true
-          ? '所选路径中的 FVM 无法运行（$lastCandidate）：$failure\n$example'
-          : foundAny
-          ? '所选路径中的 FVM 无法运行，请确认 $names 可执行\n$example'
-          : '所选路径中未找到 $names。\n'
-                '可选择：可执行文件所在目录、其上级目录（会自动找 bin\\）、'
-                '或直接选中 fvm.exe/fvm.bat。\n$example',
-    );
+    final message = failure?.isNotEmpty == true
+        ? '所选路径中的 FVM 无法运行（$lastCandidate）：$failure'
+        : foundAny
+        ? '所选路径中的 FVM 无法运行，请确认 $names 可执行。'
+        : '所选路径中未找到 $names。';
+    throw Exception('$message\n$localExecutableGuidance');
   }
 
   /// 从 `fvm --version` 的输出中提取纯版本号。
@@ -696,20 +701,41 @@ class FvmService {
       projectPath: projectPath,
       arguments: const ['devices', '--machine'],
     );
-    final stdoutFuture = process.stdout.transform(utf8.decoder).join();
-    final stderrFuture = process.stderr.transform(utf8.decoder).join();
-    final exitCode = await process.exitCode;
-    final stdout = await stdoutFuture;
-    final stderr = await stderrFuture;
+    final stdout = StringBuffer();
+    final stderr = StringBuffer();
+    const decoder = Utf8Decoder(allowMalformed: true);
+    final stdoutSubscription = process.stdout
+        .transform(decoder)
+        .listen(stdout.write);
+    final stderrSubscription = process.stderr
+        .transform(decoder)
+        .listen(stderr.write);
+    final exitFuture = process.exitCode;
+    var exited = false;
+    final completion = Future.wait<void>([
+      exitFuture.then((_) => exited = true),
+      stdoutSubscription.asFuture<void>(),
+      stderrSubscription.asFuture<void>(),
+      process.stdin.close(),
+    ]);
+    try {
+      await completion.timeout(const Duration(seconds: 30));
+    } on TimeoutException {
+      throw TimeoutException('获取 Flutter 设备超时，请检查设备连接后重试');
+    } finally {
+      await Future.wait<void>([
+        stdoutSubscription.cancel(),
+        stderrSubscription.cancel(),
+        if (!exited) ProcessRunner.terminate(process),
+      ]);
+    }
+    final exitCode = await exitFuture;
     if (exitCode != 0) {
-      throw Exception(
-        stderr.trim().isEmpty
-            ? '获取 Flutter 设备失败（退出码 $exitCode）'
-            : stderr.trim(),
-      );
+      final error = stderr.toString().trim();
+      throw Exception(error.isEmpty ? '获取 Flutter 设备失败（退出码 $exitCode）' : error);
     }
     try {
-      final list = jsonDecode(stdout) as List;
+      final list = jsonDecode(stdout.toString()) as List;
       return list.map((entry) {
         final device = (entry as Map).cast<String, dynamic>();
         return {
@@ -760,14 +786,14 @@ class FvmService {
 
     // 2. 从 executableSearchPaths 构建（包含系统 PATH、Pub Cache bin 等）
     for (final directory in _environment.executableSearchPaths) {
-      for (final name in _fvmExecutableNames) {
+      for (final name in executableNames) {
         all.add('$directory$separator$name');
       }
     }
 
     // 3. 平台特定的 FVM 常见安装路径（补充兜底，可能与上面重复，下方去重）
     for (final directory in _wellKnownFvmDirectories()) {
-      for (final name in _fvmExecutableNames) {
+      for (final name in executableNames) {
         all.add('$directory$separator$name');
       }
     }
