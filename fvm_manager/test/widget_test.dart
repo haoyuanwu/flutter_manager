@@ -941,6 +941,25 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(scrollController.offset, greaterThan(0));
+
+    final nearEnd = scrollController.position.maxScrollExtent - 20;
+    scrollController.jumpTo(nearEnd);
+    await tester.pumpAndSettle();
+    final lastTab = find.text('项目 A · 历史命令 11');
+    final lastTabPosition = tester.getTopLeft(lastTab);
+    await tester.tap(lastTab);
+    await tester.pump(kDoubleTapTimeout);
+    await tester.pump(const Duration(milliseconds: 320));
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(FvmManagerApp)),
+    );
+    expect(
+      container.read(fvmControllerProvider).selectedConsoleTabId,
+      'history::11',
+    );
+    expect(scrollController.offset, nearEnd);
+    expect(tester.getTopLeft(lastTab), lastTabPosition);
+
     scrollController.jumpTo(0);
     await tester.pumpAndSettle();
 
@@ -948,13 +967,18 @@ void main() {
     await tester.tap(find.text('项目 B · 构建'));
     await tester.pump(kDoubleTapTimeout);
 
-    final container = ProviderScope.containerOf(
-      tester.element(find.byType(FvmManagerApp)),
-    );
     final state = container.read(fvmControllerProvider);
     expect(state.selectedManagedProjectPath, '/tmp/project-b');
     expect(state.selectedConsoleTabId, 'build::/tmp/project-b');
     expect(state.commandLog, isEmpty);
+
+    await tester.pump();
+    final projectBTab = find.text('项目 B · 构建');
+    expect(projectBTab.hitTestable(), findsOneWidget);
+    expect(tester.widget<ListView>(tabListFinder).controller, scrollController);
+    final projectBTabPosition = tester.getTopLeft(projectBTab);
+    await tester.pump(const Duration(milliseconds: 320));
+    expect(tester.getTopLeft(projectBTab), projectBTabPosition);
 
     await container
         .read(fvmControllerProvider.notifier)

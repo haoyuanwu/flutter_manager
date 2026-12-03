@@ -14,6 +14,8 @@ class _ProjectManagement extends ConsumerStatefulWidget {
 }
 
 class _ProjectManagementState extends ConsumerState<_ProjectManagement> {
+  // Keep the console scroll positions when the project detail is replaced.
+  final _consoleKey = GlobalKey();
   bool _projectListCollapsed = false;
 
   @override
@@ -23,6 +25,12 @@ class _ProjectManagementState extends ConsumerState<_ProjectManagement> {
     final selected = state.managedProjects
         .where((project) => project.path == state.selectedManagedProjectPath)
         .firstOrNull;
+    final console = _ProjectConsoleReveal(
+      key: _consoleKey,
+      state: state,
+      reveal:
+          state.commandRunning || controller.selectedProjectBuildConsoleVisible,
+    );
     return Padding(
       padding: const EdgeInsets.all(24),
       child: Column(
@@ -273,12 +281,11 @@ class _ProjectManagementState extends ConsumerState<_ProjectManagement> {
                                       child: Text('请添加或选择一个 Flutter 项目'),
                                     ),
                                   )
-                                : SingleChildScrollView(
-                                    child: _CommandConsole(state: state),
-                                  )
+                                : SingleChildScrollView(child: console)
                           : _ProjectDetail(
                               state: state,
                               project: selected,
+                              console: console,
                               onOpenDistribution: widget.onOpenDistribution,
                             ),
                     ),
@@ -1114,11 +1121,13 @@ class _ProjectDetail extends ConsumerWidget {
   const _ProjectDetail({
     required this.state,
     required this.project,
+    required this.console,
     required this.onOpenDistribution,
   });
 
   final FvmState state;
   final FlutterProject project;
+  final Widget console;
   final ValueChanged<String> onOpenDistribution;
 
   @override
@@ -1180,7 +1189,7 @@ class _ProjectDetail extends ConsumerWidget {
                 ),
               ),
             ),
-            if (state.consoleTabs.isNotEmpty) _CommandConsole(state: state),
+            if (state.consoleTabs.isNotEmpty) console,
           ],
         ),
       );
@@ -1918,12 +1927,7 @@ class _ProjectDetail extends ConsumerWidget {
           if (state.consoleTabs.isNotEmpty ||
               state.showMainWindowConsole ||
               controller.selectedProjectBuildConsoleVisible)
-            _RevealOnMount(
-              reveal:
-                  state.commandRunning ||
-                  controller.selectedProjectBuildConsoleVisible,
-              child: _CommandConsole(state: state),
-            ),
+            console,
         ],
       ),
     );
@@ -2456,17 +2460,21 @@ class _CollapsibleProjectSectionState
   );
 }
 
-class _RevealOnMount extends StatefulWidget {
-  const _RevealOnMount({required this.child, required this.reveal});
+class _ProjectConsoleReveal extends StatefulWidget {
+  const _ProjectConsoleReveal({
+    super.key,
+    required this.state,
+    required this.reveal,
+  });
 
-  final Widget child;
+  final FvmState state;
   final bool reveal;
 
   @override
-  State<_RevealOnMount> createState() => _RevealOnMountState();
+  State<_ProjectConsoleReveal> createState() => _ProjectConsoleRevealState();
 }
 
-class _RevealOnMountState extends State<_RevealOnMount> {
+class _ProjectConsoleRevealState extends State<_ProjectConsoleReveal> {
   final _key = GlobalKey();
 
   @override
@@ -2476,24 +2484,47 @@ class _RevealOnMountState extends State<_RevealOnMount> {
   }
 
   @override
-  void didUpdateWidget(covariant _RevealOnMount oldWidget) {
+  void didUpdateWidget(covariant _ProjectConsoleReveal oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.reveal && !oldWidget.reveal) _revealAfterLayout(_key);
+    final tabId = widget.state.selectedConsoleTabId;
+    final projectChanged =
+        widget.state.selectedManagedProjectPath !=
+        oldWidget.state.selectedManagedProjectPath;
+    if (tabId != oldWidget.state.selectedConsoleTabId) {
+      final previousTab = oldWidget.state.consoleTabs
+          .where((tab) => tab.id == tabId)
+          .firstOrNull;
+      final selectedTab = widget.state.consoleTabs
+          .where((tab) => tab.id == tabId)
+          .firstOrNull;
+      if (previousTab != null && selectedTab?.running == previousTab.running) {
+        if (projectChanged) _revealAfterLayout(_key, duration: Duration.zero);
+        return;
+      }
+    }
+    if (widget.reveal && (!oldWidget.reveal || projectChanged)) {
+      _revealAfterLayout(_key);
+    }
   }
 
   @override
-  Widget build(BuildContext context) =>
-      KeyedSubtree(key: _key, child: widget.child);
+  Widget build(BuildContext context) => KeyedSubtree(
+    key: _key,
+    child: _CommandConsole(state: widget.state),
+  );
 }
 
-void _revealAfterLayout(GlobalKey key) {
+void _revealAfterLayout(
+  GlobalKey key, {
+  Duration duration = const Duration(milliseconds: 320),
+}) {
   WidgetsBinding.instance.addPostFrameCallback((_) {
     final context = key.currentContext;
     if (context == null) return;
     Scrollable.ensureVisible(
       context,
       alignment: 0.08,
-      duration: const Duration(milliseconds: 320),
+      duration: duration,
       curve: Curves.easeOutCubic,
     );
   });
@@ -3426,17 +3457,15 @@ class _ConsoleTabBarState extends State<_ConsoleTabBar> {
   @override
   void didUpdateWidget(covariant _ConsoleTabBar oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.state.selectedConsoleTabId !=
-            oldWidget.state.selectedConsoleTabId &&
-        widget.state.consoleTabs.lastOrNull?.id ==
-            widget.state.selectedConsoleTabId) {
+    final tabId = widget.state.selectedConsoleTabId;
+    if (tabId != null &&
+        tabId != oldWidget.state.selectedConsoleTabId &&
+        widget.state.consoleTabs.lastOrNull?.id == tabId &&
+        !oldWidget.state.consoleTabs.any((tab) => tab.id == tabId)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || !_scrollController.hasClients) return;
-        _scrollController.animateTo(
-          _scrollController.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 180),
-          curve: Curves.easeOutCubic,
-        );
+        if (widget.state.selectedConsoleTabId != tabId) return;
+        _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
       });
     }
   }
@@ -3609,9 +3638,7 @@ class _ConsoleTabChipState extends State<_ConsoleTabChip> {
                         color: textColor,
                         fontSize: 12,
                         height: 1.2,
-                        fontWeight: selected
-                            ? FontWeight.w700
-                            : FontWeight.w500,
+                        fontWeight: FontWeight.w500,
                       ),
                     ),
                   ),
