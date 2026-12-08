@@ -20,6 +20,9 @@ import '../data/log_service.dart';
 import '../data/flutter_startup_lock_service.dart';
 import '../data/fvm_service.dart';
 import '../data/distribution_service.dart';
+import '../data/store_review_service.dart';
+import '../data/store_review_artifacts.dart';
+import '../data/store_review_credentials.dart';
 import '../data/external_opener.dart';
 import '../data/local_project_service.dart';
 import '../data/mcp_ai_setup_service.dart';
@@ -39,6 +42,8 @@ import 'theme/theme_controller.dart';
 part 'pages/environment_guide_page.dart';
 part 'pages/environment_diagnostics_page.dart';
 part 'pages/distribution_page.dart';
+part 'pages/store_review_page.dart';
+part 'pages/store_review_settings.dart';
 part 'pages/overview_page.dart';
 part 'pages/project_management_page.dart';
 part 'pages/apk_signing_page.dart';
@@ -62,6 +67,7 @@ class HomePage extends ConsumerStatefulWidget {
 
 class _HomePageState extends ConsumerState<HomePage> {
   int _page = 0;
+  bool _openedStoreReview = false;
   bool _highlightSigningSettings = false;
   String? _initialSigningApk;
 
@@ -123,6 +129,7 @@ class _HomePageState extends ConsumerState<HomePage> {
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(fvmControllerProvider);
+    if (_page == 13) _openedStoreReview = true;
     ref.listen<String?>(
       fvmControllerProvider.select((value) => value.updateNotice),
       (previous, next) {
@@ -236,46 +243,67 @@ class _HomePageState extends ConsumerState<HomePage> {
                             if (state.activeVersion != null)
                               _DownloadStatusBar(state: state),
                             Expanded(
-                              child: switch (_page) {
-                                0 => _Overview(
-                                  state: state,
-                                  onNavigate: (page) =>
-                                      setState(() => _page = page),
-                                ),
-                                1 => _EnvironmentDiagnosticsPage(
-                                  state: state,
-                                  refreshToken: _diagnosticsRunSeed,
-                                  initialReport: _diagnosticsReport,
-                                  onReportChanged: (report) =>
-                                      _diagnosticsReport = report,
-                                ),
-                                2 => _Versions(state: state),
-                                3 => _ProjectManagement(
-                                  state: state,
-                                  onOpenDistribution: _openDistribution,
-                                ),
-                                4 => _DistributionPage(
-                                  state: state,
-                                  onSignApk: _useArtifactForSigning,
-                                ),
-                                5 => _ApkSigningPage(
-                                  onOpenSettings: _openSigningSettings,
-                                  initialApkPath: _initialSigningApk,
-                                ),
-                                6 => _SigningInfoPage(
-                                  state: state,
-                                  onOpenSettings: _openSigningSettings,
-                                ),
-                                7 => const _LogPage(),
-                                8 => _EnvironmentGuide(state: state),
-                                9 => _McpServerPage(state: state),
-                                10 => _SettingsPage(
-                                  state: state,
-                                  highlightSigning: _highlightSigningSettings,
-                                ),
-                                12 => const _SupportPage(),
-                                _ => const _ApkInstallPage(),
-                              },
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  if (_page != 13)
+                                    switch (_page) {
+                                      0 => _Overview(
+                                        state: state,
+                                        onNavigate: (page) =>
+                                            setState(() => _page = page),
+                                      ),
+                                      1 => _EnvironmentDiagnosticsPage(
+                                        state: state,
+                                        refreshToken: _diagnosticsRunSeed,
+                                        initialReport: _diagnosticsReport,
+                                        onReportChanged: (report) =>
+                                            _diagnosticsReport = report,
+                                      ),
+                                      2 => _Versions(state: state),
+                                      3 => _ProjectManagement(
+                                        state: state,
+                                        onOpenDistribution: _openDistribution,
+                                      ),
+                                      4 => _DistributionPage(
+                                        state: state,
+                                        onSignApk: _useArtifactForSigning,
+                                      ),
+                                      5 => _ApkSigningPage(
+                                        onOpenSettings: _openSigningSettings,
+                                        initialApkPath: _initialSigningApk,
+                                      ),
+                                      6 => _SigningInfoPage(
+                                        state: state,
+                                        onOpenSettings: _openSigningSettings,
+                                      ),
+                                      7 => const _LogPage(),
+                                      8 => _EnvironmentGuide(state: state),
+                                      9 => _McpServerPage(state: state),
+                                      10 => _SettingsPage(
+                                        state: state,
+                                        highlightSigning:
+                                            _highlightSigningSettings,
+                                      ),
+                                      12 => const _SupportPage(),
+                                      _ => const _ApkInstallPage(),
+                                    },
+                                  if (_openedStoreReview)
+                                    Offstage(
+                                      key: const ValueKey('store-review'),
+                                      offstage: _page != 13,
+                                      child: TickerMode(
+                                        enabled: _page == 13,
+                                        child: ExcludeFocus(
+                                          excluding: _page != 13,
+                                          child: _StoreReviewPage(
+                                            visible: _page == 13,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
                             ),
                           ],
                         ),

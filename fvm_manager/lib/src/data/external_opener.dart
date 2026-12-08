@@ -45,13 +45,98 @@ class ExternalOpener {
   }
 
   Future<void> openUrl(String url) async {
+    await _open(_webUri(url).toString(), description: '网页');
+  }
+
+  Future<List<({String name, String path})>> installedBrowsers() async {
+    final env = Platform.environment;
+    final home = env['HOME'];
+    final applications = switch (_platform) {
+      'macos' => <String, String>{
+        'Safari': 'Safari.app',
+        'Google Chrome': 'Google Chrome.app',
+        'Microsoft Edge': 'Microsoft Edge.app',
+        'Firefox': 'Firefox.app',
+        'Brave': 'Brave Browser.app',
+        'Opera': 'Opera.app',
+        'Vivaldi': 'Vivaldi.app',
+      },
+      'windows' => <String, String>{
+        'Google Chrome': 'Google/Chrome/Application/chrome.exe',
+        'Microsoft Edge': 'Microsoft/Edge/Application/msedge.exe',
+        'Firefox': 'Mozilla Firefox/firefox.exe',
+        'Brave': 'BraveSoftware/Brave-Browser/Application/brave.exe',
+        'Opera': 'Programs/Opera/launcher.exe',
+        'Vivaldi': 'Vivaldi/Application/vivaldi.exe',
+      },
+      _ => const <String, String>{},
+    };
+    final directories = _platform == 'macos'
+        ? [
+            '/Applications',
+            '/System/Applications',
+            if (home != null) '$home/Applications',
+          ]
+        : [
+            env['ProgramFiles'],
+            env['ProgramFiles(x86)'],
+            env['LOCALAPPDATA'],
+          ].whereType<String>().toList();
+    final browsers = <({String name, String path})>[];
+    for (final browser in applications.entries) {
+      for (final directory in directories) {
+        final candidate = '$directory/${browser.value}';
+        final exists = _platform == 'macos'
+            ? await Directory(candidate).exists()
+            : await File(candidate).exists();
+        if (exists) {
+          browsers.add((name: browser.key, path: candidate));
+          break;
+        }
+      }
+    }
+    return browsers;
+  }
+
+  Future<void> openUrlInBrowser(String url, String browserPath) async {
+    final target = _webUri(url).toString();
+    if (_platform == 'macos') {
+      final application = Directory(browserPath);
+      if (!browserPath.toLowerCase().endsWith('.app') ||
+          !await application.exists()) {
+        throw FileSystemException('浏览器应用不存在', browserPath);
+      }
+      await _run('open', ['-a', application.absolute.path, target], '浏览器');
+      return;
+    }
+
+    final executable = File(browserPath);
+    if ((_platform == 'windows' &&
+            !browserPath.toLowerCase().endsWith('.exe')) ||
+        !await executable.exists()) {
+      throw FileSystemException('浏览器程序不存在', browserPath);
+    }
+    if (_platform == 'windows') {
+      _launchWindows(
+        executable.absolute.path,
+        parameters: '"$target"',
+        description: '浏览器',
+      );
+    } else {
+      await Process.start(executable.absolute.path, [
+        target,
+      ], mode: ProcessStartMode.detached);
+    }
+  }
+
+  Uri _webUri(String url) {
     final uri = Uri.tryParse(url);
     if (uri == null ||
         !const ['http', 'https'].contains(uri.scheme) ||
         uri.host.isEmpty) {
       throw const FormatException('无效的网页地址，仅支持 HTTP 或 HTTPS');
     }
-    await _open(uri.toString(), description: '网页');
+    return uri;
   }
 
   Future<void> openTextFile(String path) async {

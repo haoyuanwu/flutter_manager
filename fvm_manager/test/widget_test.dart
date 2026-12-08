@@ -3,6 +3,10 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_manager/src/data/distribution_service.dart';
+import 'package:flutter_manager/src/data/external_opener.dart';
+import 'package:flutter_manager/src/data/apk_signing_service.dart';
+import 'package:flutter_manager/src/data/store_review_credentials.dart';
+import 'package:flutter_manager/src/data/store_review_service.dart';
 import 'package:flutter_manager/src/data/build_history_repository.dart';
 import 'package:flutter_manager/src/domain/build_history_models.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,6 +14,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:flutter_manager/src/app.dart';
 import 'package:flutter_manager/src/data/pub_environment_service.dart';
 import 'package:flutter_manager/src/data/apk_install_service.dart';
@@ -450,7 +455,579 @@ class _SearchConsoleController extends FvmController {
   Future<void> initialize() async {}
 }
 
+class _ReviewWebsiteOpener extends ExternalOpener {
+  final launches = <(String, String?)>[];
+
+  @override
+  Future<List<({String name, String path})>> installedBrowsers() async => [
+    (name: 'Firefox', path: '/fake/Firefox.app'),
+  ];
+
+  @override
+  Future<void> openUrl(String url) async => launches.add((url, null));
+
+  @override
+  Future<void> openUrlInBrowser(String url, String browserPath) async =>
+      launches.add((url, browserPath));
+}
+
+class _ReviewProjectInfo extends LocalProjectService {
+  @override
+  Future<String?> readAndroidApplicationId(String path) async =>
+      path == '/tmp/demo' ? 'com.example.gradle' : null;
+}
+
+class _ReviewRecords extends StoreReviewService {
+  final queries = <(ReviewStore, String, StoreVersionKind, int?)>[];
+
+  @override
+  Future<StoreVersionStatus> query(
+    ReviewStore store,
+    List<String> credentials,
+    String packageName, {
+    required StoreVersionKind kind,
+    int? versionCode,
+  }) async {
+    queries.add((store, packageName, kind, versionCode));
+    return kind == StoreVersionKind.online
+        ? StoreVersionStatus('已上架', name: '1.0.3', code: 103)
+        : StoreVersionStatus('审核中', name: '1.0.4', code: 104);
+  }
+
+  @override
+  Future<ReviewRecord?> recordFor(
+    String releaseScope,
+    String versionName,
+  ) async => null;
+}
+
+class _StagedReviewUpload implements StoreReviewUpload {
+  _StagedReviewUpload(this.store, this.artifact);
+  @override
+  final ReviewStore store;
+  @override
+  final ReviewArtifact artifact;
+  @override
+  bool matchesCredentials(List<String>? credentials) => credentials != null;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _BatchReviewRecords extends _ReviewRecords {
+  final uploaded = <ReviewStore>[];
+  final submitted = <(ReviewStore, String)>[];
+  final receipts = <String, ReviewReceipt>{};
+
+  @override
+  Future<StoreReviewUpload> upload({
+    required ReviewStore store,
+    required List<String> credentials,
+    required ReviewArtifact apk,
+    required String releaseScope,
+  }) async {
+    uploaded.add(store);
+    return _StagedReviewUpload(store, apk);
+  }
+
+  @override
+  Future<void> submit({
+    required StoreReviewUpload upload,
+    required String notes,
+    required void Function(String) onProgress,
+  }) async {
+    submitted.add((upload.store, notes));
+    final apk = upload.artifact;
+    receipts[upload.store.name] = ReviewReceipt(
+      apk.packageName,
+      apk.versionCode,
+      apk.fingerprint,
+      '已提交',
+    );
+  }
+
+  @override
+  Future<ReviewRecord?> recordFor(
+    String releaseScope,
+    String versionName,
+  ) async =>
+      receipts.isEmpty ? null : ReviewRecord('修复启动时的显示问题', Map.of(receipts));
+}
+
+class _BatchReviewArtifacts extends DistributionService {
+  _BatchReviewArtifacts(this.directory);
+  final Directory directory;
+
+  @override
+  Future<List<DistributionArtifact>> scanArtifacts(
+    String projectPath, {
+    bool deduplicate = true,
+  }) async => [
+    for (final name in ['app-huawei-release.apk', 'app-honor-release.apk'])
+      DistributionArtifact(
+        path: '${directory.path}/$name',
+        name: name,
+        type: DistributionArtifactType.apk,
+        size: 1,
+        modified: DateTime(2026),
+      ),
+  ];
+}
+
+class _ReviewCredentials extends StoreReviewCredentials {
+  final scopes = <String, Map<ReviewStore, List<String>>>{};
+  @override
+  Future<Map<ReviewStore, List<String>>> load(String scope) async => {
+    ...?scopes[scope],
+  };
+
+  @override
+  Future<void> save(
+    String scope,
+    ReviewStore store,
+    List<String> values,
+  ) async {
+    scopes.putIfAbsent(scope, () => {})[store] = values;
+  }
+}
+
+class _ReviewProjectArtifacts extends DistributionService {
+  @override
+  Future<List<DistributionArtifact>> scanArtifacts(
+    String projectPath, {
+    bool deduplicate = true,
+  }) async => [
+    DistributionArtifact(
+      path: '$projectPath/app-huawei-release.apk',
+      name: 'app-huawei-release.apk',
+      type: DistributionArtifactType.apk,
+      size: 1,
+      modified: DateTime(2026),
+    ),
+  ];
+}
+
+class _ReviewProjectApk extends ApkSigningService {
+  _ReviewProjectApk() : super(ProcessRunner());
+  @override
+  Future<ApkInfo> extractApkInfo(String apkPath) async => ApkInfo(
+    path: apkPath,
+    name: 'app-huawei-release.apk',
+    packageName: 'com.example.app',
+    versionName: '2.1.0',
+    versionCode: '21',
+  );
+}
+
 void main() {
+  testWidgets(
+    'release toolbar refreshes both statuses and confirms batches before sending',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1400, 1000);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final root = Directory.systemTemp.createTempSync('review-batch-');
+      addTearDown(() => root.deleteSync(recursive: true));
+      for (final name in ['app-huawei-release.apk', 'app-honor-release.apk']) {
+        File('${root.path}/$name').writeAsStringSync('mock apk');
+      }
+      final credentials = _ReviewCredentials();
+      credentials.scopes['/tmp/demo'] = {
+        ReviewStore.huawei: ['huawei-id', 'secret'],
+        ReviewStore.honor: ['honor-id', 'secret'],
+      };
+      final review = _BatchReviewRecords();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            fvmControllerProvider.overrideWith(_TestController.new),
+            storeReviewCredentialsProvider.overrideWithValue(credentials),
+            storeReviewServiceProvider.overrideWithValue(review),
+            distributionServiceProvider.overrideWithValue(
+              _BatchReviewArtifacts(root),
+            ),
+            apkSigningServiceProvider.overrideWithValue(_ReviewProjectApk()),
+          ],
+          child: const FvmManagerApp(),
+        ),
+      );
+      await tester.tap(find.text('发布提审'));
+      await tester.pumpAndSettle();
+      review.queries.clear();
+      final refresh = find.byTooltip('刷新全部平台状态');
+      await tester.ensureVisible(refresh);
+      await tester.tap(refresh);
+      await tester.pumpAndSettle();
+      expect(
+        review.queries.map((call) => (call.$1, call.$3)),
+        unorderedEquals([
+          for (final store in [ReviewStore.huawei, ReviewStore.honor])
+            for (final kind in StoreVersionKind.values) (store, kind),
+        ]),
+      );
+
+      final upload = find.widgetWithText(OutlinedButton, '批量上传');
+      await tester.tap(upload);
+      await tester.pumpAndSettle();
+      expect(find.text('确认批量上传'), findsOneWidget);
+      expect(review.uploaded, isEmpty);
+      await tester.tap(find.widgetWithText(FilledButton, '确认上传'));
+      for (
+        var attempt = 0;
+        attempt < 100 && review.uploaded.length < 2;
+        attempt++
+      ) {
+        await tester.pump(const Duration(milliseconds: 16));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+        );
+      }
+      expect(review.uploaded, hasLength(2));
+      await tester.pumpAndSettle();
+      expect(review.uploaded, [ReviewStore.huawei, ReviewStore.honor]);
+      expect(review.submitted, isEmpty);
+
+      final notes = find.widgetWithText(TextFormField, '更新描述');
+      await tester.ensureVisible(notes);
+      await tester.enterText(notes, '修复启动时的显示问题');
+      final singleSubmit = find.widgetWithText(FilledButton, '提交审核').first;
+      await tester.ensureVisible(singleSubmit);
+      await tester.tap(singleSubmit);
+      await tester.pumpAndSettle();
+      expect(find.text('确认向华为 AppGallery提交审核'), findsOneWidget);
+      expect(review.submitted, isEmpty);
+      await tester.tap(find.widgetWithText(TextButton, '取消'));
+      await tester.pumpAndSettle();
+
+      final submit = find.widgetWithText(FilledButton, '批量提审');
+      await tester.ensureVisible(submit);
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+      expect(find.text('确认批量提交审核'), findsOneWidget);
+      expect(review.submitted, isEmpty);
+      await tester.tap(find.widgetWithText(TextButton, '取消'));
+      await tester.pumpAndSettle();
+      expect(review.submitted, isEmpty);
+
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, '确认提审'));
+      await tester.pumpAndSettle();
+      expect(review.submitted, [
+        (ReviewStore.huawei, '修复启动时的显示问题'),
+        (ReviewStore.honor, '修复启动时的显示问题'),
+      ]);
+    },
+  );
+
+  testWidgets(
+    'store website right-click copies the URL and offers browser selection',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1400, 1000);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      String? copied;
+      final opener = _ReviewWebsiteOpener();
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String?;
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            fvmControllerProvider.overrideWith(_TestController.new),
+            externalOpenerProvider.overrideWithValue(opener),
+            storeReviewCredentialsProvider.overrideWithValue(
+              _ReviewCredentials(),
+            ),
+          ],
+          child: const FvmManagerApp(),
+        ),
+      );
+      await tester.tap(find.text('发布提审'));
+      await tester.pumpAndSettle();
+      final website = find.byTooltip('官网').first;
+      await tester.ensureVisible(website);
+      await tester.tap(
+        website,
+        buttons: kSecondaryMouseButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('用其他浏览器打开'), findsOneWidget);
+      await tester.tap(find.text('复制链接'));
+      await tester.pumpAndSettle();
+      expect(copied, ReviewStore.huawei.website);
+      expect(find.text('已复制官网链接'), findsOneWidget);
+      expect(opener.launches, isEmpty);
+
+      await tester.tap(
+        website,
+        buttons: kSecondaryMouseButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('用其他浏览器打开'));
+      await tester.pumpAndSettle();
+      expect(find.text('选择浏览器程序…'), findsOneWidget);
+      await tester.tap(find.text('Firefox'));
+      await tester.pumpAndSettle();
+      await tester.tap(website);
+      await tester.pumpAndSettle();
+      expect(opener.launches, [
+        (ReviewStore.huawei.website, '/fake/Firefox.app'),
+        (ReviewStore.huawei.website, null),
+      ]);
+    },
+  );
+
+  testWidgets('each store credential form opens its own acquisition guide', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1100, 800);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final credentials = _ReviewCredentials();
+    final opener = _ReviewWebsiteOpener();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          fvmControllerProvider.overrideWith(_TestController.new),
+          storeReviewCredentialsProvider.overrideWithValue(credentials),
+          externalOpenerProvider.overrideWithValue(opener),
+        ],
+        child: const FvmManagerApp(),
+      ),
+    );
+    await tester.tap(find.text('发布提审'));
+    await tester.pumpAndSettle();
+
+    final instructions = {
+      ReviewStore.huawei: '用户与访问 → API 密钥 → Connect API',
+      ReviewStore.honor: '开放能力 → 凭证',
+      ReviewStore.oppo: '管理中心 → 产品 → 我的 API',
+      ReviewStore.vivo: '账号 → 账号管理 → API 管理',
+      ReviewStore.xiaomi: '管理中心 → 自动发布接口',
+      ReviewStore.tencent: '账号管理 → API 发布接口',
+    };
+    for (final (index, store) in ReviewStore.values.indexed) {
+      final configure = find.byTooltip('配置凭证').at(index);
+      await tester.ensureVisible(configure);
+      await tester.tap(configure);
+      await tester.pumpAndSettle();
+      expect(find.text('${store.label} API 凭证'), findsOneWidget);
+
+      final field = find.widgetWithText(TextFormField, store.fields.first);
+      await tester.enterText(field, 'draft-value');
+      await tester.tap(find.widgetWithText(TextButton, '如何获取凭证'));
+      await tester.pumpAndSettle();
+      expect(find.text('${store.label} · 凭证获取方法'), findsOneWidget);
+      expect(find.textContaining(instructions[store]!), findsOneWidget);
+      if (store == ReviewStore.xiaomi) {
+        await tester.tap(find.widgetWithText(TextButton, '查看官方指引'));
+        await tester.pumpAndSettle();
+        expect(opener.launches.single.$1, contains('pId=1134'));
+      }
+
+      await tester.tap(find.widgetWithText(FilledButton, '返回填写'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextFormField>(field).controller!.text,
+        'draft-value',
+      );
+      await tester.tap(find.widgetWithText(TextButton, '取消'));
+      await tester.pumpAndSettle();
+    }
+    expect(credentials.scopes, isEmpty);
+  });
+
+  testWidgets(
+    'store review keeps manual APK selection and shares project credentials with settings',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1400, 1000);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final credentials = _ReviewCredentials();
+      credentials.scopes['/tmp/demo'] = {
+        ReviewStore.honor: ['honor-id', 'honor-secret'],
+      };
+      final review = _ReviewRecords();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            fvmControllerProvider.overrideWith(_TestController.new),
+            storeReviewCredentialsProvider.overrideWithValue(credentials),
+            storeReviewServiceProvider.overrideWithValue(review),
+            localProjectServiceProvider.overrideWithValue(_ReviewProjectInfo()),
+            packageInfoProvider.overrideWith(
+              (ref) async => PackageInfo(
+                appName: 'Flutter Manager',
+                packageName: 'example.manager',
+                version: '1.0.0',
+                buildNumber: '1',
+              ),
+            ),
+            distributionServiceProvider.overrideWithValue(
+              _ReviewProjectArtifacts(),
+            ),
+            apkSigningServiceProvider.overrideWithValue(_ReviewProjectApk()),
+          ],
+          child: const FvmManagerApp(),
+        ),
+      );
+      await tester.tap(find.text('发布提审'));
+      await tester.pumpAndSettle();
+      expect(review.queries, [
+        (
+          ReviewStore.honor,
+          'com.example.gradle',
+          StoreVersionKind.online,
+          null,
+        ),
+      ]);
+      expect(find.text('1.0.3 · versionCode 103'), findsOneWidget);
+      expect(find.byType(AlertDialog), findsNothing);
+
+      final toManual = find.widgetWithText(TextButton, '切换为手动选包');
+      await tester.ensureVisible(toManual);
+      await tester.tap(toManual);
+      await tester.pumpAndSettle();
+      expect(review.queries, hasLength(1));
+      final pick = tester.widget<OutlinedButton>(
+        find.widgetWithText(OutlinedButton, '选择通用 APK'),
+      );
+      expect(pick.onPressed, isNotNull);
+      expect(find.byTooltip('官网'), findsNWidgets(6));
+      expect(find.text('更新描述'), findsOneWidget);
+      expect(find.widgetWithText(OutlinedButton, '上传 APK'), findsNWidgets(5));
+      expect(find.widgetWithText(FilledButton, '提交审核'), findsNWidgets(5));
+      expect(find.widgetWithText(FilledButton, '上传并提审'), findsOneWidget);
+
+      final project = find.widgetWithText(
+        DropdownButtonFormField<String>,
+        '项目（可选）',
+      );
+      await tester.ensureVisible(project);
+      await tester.tap(project);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('demo').last);
+      await tester.pumpAndSettle();
+      expect(find.text('app-huawei-release.apk'), findsOneWidget);
+      expect(find.textContaining('com.example.app'), findsOneWidget);
+      expect(find.text('选择通用 APK'), findsNothing);
+
+      final configure = find.byTooltip('配置凭证').first;
+      await tester.ensureVisible(configure);
+      await tester.tap(configure);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Client ID'),
+        'project-id',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Client Secret'),
+        'project-secret',
+      );
+      await tester.tap(find.widgetWithText(FilledButton, '保存'));
+      await tester.pumpAndSettle();
+      expect(credentials.scopes['/tmp/demo']?[ReviewStore.huawei], [
+        'project-id',
+        'project-secret',
+      ]);
+      expect(credentials.scopes[defaultStoreCredentialScope], isNull);
+
+      final online = find.byTooltip('刷新线上版本');
+      final query = find.byTooltip('刷新审核版本');
+      expect(online, findsNWidgets(6));
+      expect(query, findsNWidgets(6));
+      expect(
+        review.queries,
+        contains((
+          ReviewStore.huawei,
+          'com.example.app',
+          StoreVersionKind.online,
+          null,
+        )),
+      );
+      expect(find.text('1.0.3 · versionCode 103'), findsNWidgets(2));
+      expect(find.text('1.0.4 · versionCode 104'), findsNothing);
+
+      review.queries.clear();
+      await tester.ensureVisible(online.first);
+      await tester.tap(online.first);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(query.at(0));
+      await tester.tap(query.at(0));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(query.at(1));
+      await tester.tap(query.at(1));
+      await tester.pumpAndSettle();
+      expect(review.queries, [
+        (ReviewStore.huawei, 'com.example.app', StoreVersionKind.online, 21),
+        (ReviewStore.huawei, 'com.example.app', StoreVersionKind.review, 21),
+        (
+          ReviewStore.honor,
+          'com.example.gradle',
+          StoreVersionKind.review,
+          null,
+        ),
+      ]);
+      expect(find.text('1.0.4 · versionCode 104'), findsNWidgets(2));
+      expect(find.byType(AlertDialog), findsNothing);
+
+      await tester.tap(find.text('设置').first);
+      await tester.pumpAndSettle();
+      final settingsProfile = find.widgetWithText(
+        DropdownButtonFormField<String>,
+        '凭证配置',
+      );
+      await tester.ensureVisible(settingsProfile);
+      await tester.tap(settingsProfile);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('demo').last);
+      await tester.pumpAndSettle();
+      expect(find.text('已配置'), findsNWidgets(2));
+
+      review.queries.clear();
+      await tester.tap(find.text('发布提审').first);
+      await tester.pumpAndSettle();
+      expect(
+        review.queries,
+        unorderedEquals([
+          (
+            ReviewStore.huawei,
+            'com.example.app',
+            StoreVersionKind.online,
+            null,
+          ),
+          (
+            ReviewStore.honor,
+            'com.example.gradle',
+            StoreVersionKind.online,
+            null,
+          ),
+        ]),
+      );
+      expect(find.text('app-huawei-release.apk'), findsOneWidget);
+      final manual = find.widgetWithText(TextButton, '切换为手动选包');
+      await tester.ensureVisible(manual);
+      await tester.tap(manual);
+      await tester.pumpAndSettle();
+      expect(find.text('选择通用 APK'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets(
     'MCP quick setup copies working paths and the command guide',
     (tester) async {

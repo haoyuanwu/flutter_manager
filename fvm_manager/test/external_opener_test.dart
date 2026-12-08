@@ -100,6 +100,46 @@ void main() {
     },
   );
 
+  test(
+    'selected browsers receive the URL directly on macOS and Windows',
+    () async {
+      const url = 'https://example.test/page?a=1&b=2#section';
+      final application = await Directory(
+        '${root.path}/Example Browser.app',
+      ).create();
+      final executable = await File(
+        '${root.path}/Example Browser.exe',
+      ).create();
+      final mac = ExternalOpener(
+        operatingSystem: 'macos',
+        processRun: (command, args) async {
+          expect(command, 'open');
+          expect(args, ['-a', application.absolute.path, url]);
+          return ProcessResult(1, 0, '', '');
+        },
+      );
+      final windows = ExternalOpener(
+        operatingSystem: 'windows',
+        windowsLaunch: (target, arguments) {
+          expect(target, executable.absolute.path);
+          expect(arguments, '"$url"');
+          return 42;
+        },
+      );
+
+      await mac.openUrlInBrowser(url, application.path);
+      await windows.openUrlInBrowser(url, executable.path);
+      await expectLater(
+        windows.openUrlInBrowser('file:///example', executable.path),
+        throwsFormatException,
+      );
+      await expectLater(
+        mac.openUrlInBrowser(url, executable.path),
+        throwsA(isA<FileSystemException>()),
+      );
+    },
+  );
+
   test('text files launch Notepad without waiting for it to close', () async {
     final calls = <(String, String?)>[];
     final opener = ExternalOpener(

@@ -10,6 +10,7 @@ class ApkInfo {
   const ApkInfo({
     required this.path,
     required this.name,
+    this.packageName = '',
     this.channel = '未知',
     this.gdtChannel = '',
     this.versionName = '',
@@ -19,6 +20,7 @@ class ApkInfo {
 
   final String path;
   final String name;
+  final String packageName;
   final String channel;
   final String gdtChannel;
   final String versionName;
@@ -28,6 +30,7 @@ class ApkInfo {
   ApkInfo copyWith({String? outputName}) => ApkInfo(
     path: path,
     name: name,
+    packageName: packageName,
     channel: channel,
     gdtChannel: gdtChannel,
     versionName: versionName,
@@ -278,6 +281,7 @@ class ApkSigningService {
 
     String channel = '未知';
     String gdtChannel = '';
+    String packageName = '';
     String versionName = '';
     String versionCode = '';
 
@@ -307,6 +311,11 @@ class ApkSigningService {
       if (badgingResult.exitCode == 0) {
         final badging = badgingResult.stdout;
         final firstLine = badging.split('\n').first;
+        packageName =
+            RegExp(
+              r"^package: name='([^']*)'",
+            ).firstMatch(firstLine)?.group(1) ??
+            '';
         final vnMatch = RegExp(r"versionName='([^']*)'").firstMatch(firstLine);
         if (vnMatch != null) versionName = vnMatch.group(1)!;
         final vcMatch = RegExp(r"versionCode='([^']*)'").firstMatch(firstLine);
@@ -319,6 +328,7 @@ class ApkSigningService {
     return ApkInfo(
       path: normalizedPath,
       name: name,
+      packageName: packageName,
       channel: channel,
       gdtChannel: gdtChannel,
       versionName: versionName,

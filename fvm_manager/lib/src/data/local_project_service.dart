@@ -762,16 +762,12 @@ Filename: "{app}\\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChan
       }
     }
 
-    // 2. 从 android build.gradle 读取 applicationId（仅此一项需要从 gradle 读）
-    String? bundleId;
-    final androidDir = Directory('$path${separator}android');
-    if (await androidDir.exists()) {
-      final androidConfig = await _readAndroidConfig(path);
-      bundleId = androidConfig.applicationId;
-    }
-
+    final bundleId = await readAndroidApplicationId(path);
     return (bundleId: bundleId, version: version, buildNo: buildNo);
   }
+
+  Future<String?> readAndroidApplicationId(String path) async =>
+      (await _readAndroidConfig(path)).applicationId;
 
   /// 更新 Flutter 项目的打包版本，并同步 Android 中写死的版本字面量。
   Future<bool> updateProjectVersion(

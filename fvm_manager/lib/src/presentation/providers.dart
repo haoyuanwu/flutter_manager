@@ -29,6 +29,9 @@ import '../data/flutter_command_service.dart';
 import '../data/flutter_device_monitor.dart';
 import '../data/environment_diagnostics_service.dart';
 import '../data/distribution_service.dart';
+import '../data/external_opener.dart';
+import '../data/store_review_credentials.dart';
+import '../data/store_review_service.dart';
 import '../data/pgyer_service.dart';
 import '../data/fir_service.dart';
 import '../data/custom_command_parser.dart';
@@ -146,6 +149,18 @@ final mcpAiSetupServiceProvider = Provider<McpAiSetupService>(
 
 final projectIconProvider = FutureProvider.autoDispose.family<String?, String>(
   (ref, projectPath) => ProjectIconService().findIcon(projectPath),
+);
+
+final externalOpenerProvider = Provider<ExternalOpener>(
+  (ref) => const ExternalOpener(),
+);
+
+final storeReviewServiceProvider = Provider<StoreReviewService>(
+  (ref) => StoreReviewService(),
+);
+
+final storeReviewCredentialsProvider = Provider<StoreReviewCredentials>(
+  (ref) => StoreReviewCredentials(),
 );
 
 final distributionServiceProvider = Provider<DistributionService>(

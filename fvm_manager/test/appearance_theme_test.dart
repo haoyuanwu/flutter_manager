@@ -11,6 +11,8 @@ import 'package:flutter_manager/src/app.dart';
 import 'package:flutter_manager/src/data/appearance_preferences.dart';
 import 'package:flutter_manager/src/data/signing_preferences.dart';
 import 'package:flutter_manager/src/data/distribution_service.dart';
+import 'package:flutter_manager/src/data/store_review_credentials.dart';
+import 'package:flutter_manager/src/data/store_review_service.dart';
 import 'package:flutter_manager/src/data/build_history_repository.dart';
 import 'package:flutter_manager/src/domain/build_history_models.dart';
 import 'package:flutter_manager/src/data/apk_install_service.dart';
@@ -153,6 +155,11 @@ class _Artifacts extends DistributionService {
   }) async => items;
 }
 
+class _ReviewCredentials extends StoreReviewCredentials {
+  @override
+  Future<Map<ReviewStore, List<String>>> load(String scope) async => const {};
+}
+
 class _History extends BuildHistoryRepository {
   @override
   Future<BuildHistorySnapshot> load({bool tolerateErrors = true}) async =>
@@ -248,6 +255,9 @@ void main() {
             _Diagnostics(),
           ),
           apkInstallServiceProvider.overrideWithValue(_Devices()),
+          storeReviewCredentialsProvider.overrideWithValue(
+            _ReviewCredentials(),
+          ),
           apkSigningServiceProvider.overrideWithValue(_Signing(signingConfig)),
           distributionServiceProvider.overrideWithValue(_Artifacts(artifacts)),
           buildHistoryRepositoryProvider.overrideWithValue(_History()),
@@ -675,6 +685,71 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.getRect(ai).top, greaterThan(tester.getRect(local).bottom));
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  desktopTest(
+    'release review adapts its layout to width, theme and text size',
+    (tester) async {
+      final dispatcher = tester.platformDispatcher;
+      dispatcher.platformBrightnessTestValue = Brightness.light;
+      addTearDown(dispatcher.clearPlatformBrightnessTestValue);
+      addTearDown(dispatcher.clearTextScaleFactorTestValue);
+      await open(tester, size: const Size(1440, 1000));
+      await navigate(tester, '发布提审');
+
+      final huawei = find.text('华为 AppGallery');
+      final honor = find.text('荣耀应用市场');
+      final project = find.widgetWithText(
+        DropdownButtonFormField<String>,
+        '项目（可选）',
+      );
+      final notes = find.widgetWithText(TextFormField, '更新描述');
+      final config = find
+          .ancestor(of: notes, matching: find.byType(WorkbenchPanel))
+          .first;
+      final refresh = find.byTooltip('刷新全部平台状态');
+      final upload = find.widgetWithText(OutlinedButton, '批量上传');
+      final submit = find.widgetWithText(FilledButton, '批量提审');
+      void expectRightAlignedToolbar() {
+        expect(tester.getRect(submit).right, tester.getRect(config).right);
+        expect(
+          tester.getRect(refresh).right,
+          lessThan(tester.getRect(upload).left),
+        );
+        expect(
+          tester.getRect(upload).right,
+          lessThan(tester.getRect(submit).left),
+        );
+      }
+
+      expectRightAlignedToolbar();
+      expect(tester.getTopLeft(huawei).dy, tester.getTopLeft(honor).dy);
+      expect(
+        tester.getTopLeft(notes).dx,
+        greaterThan(tester.getTopRight(project).dx),
+      );
+      expect(tester.takeException(), isNull);
+      await screenshot(tester, 'release-review-light-wide');
+
+      tester.view.physicalSize = const Size(800, 900);
+      dispatcher.platformBrightnessTestValue = Brightness.dark;
+      dispatcher.textScaleFactorTestValue = 1.3;
+      await tester.pumpAndSettle();
+      expect(
+        tester.getTopLeft(honor).dy,
+        greaterThan(tester.getTopLeft(huawei).dy),
+      );
+      expect(
+        tester.getTopLeft(notes).dy,
+        greaterThan(tester.getBottomLeft(project).dy),
+      );
+      expectRightAlignedToolbar();
+      expect(Theme.of(tester.element(notes)).brightness, Brightness.dark);
+      expect(find.byTooltip('刷新线上版本'), findsNWidgets(6));
+      expect(find.byTooltip('刷新审核版本'), findsNWidgets(6));
+      expect(tester.takeException(), isNull);
+      await screenshot(tester, 'release-review-dark-compact');
     },
   );
 

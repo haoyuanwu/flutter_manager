@@ -220,6 +220,8 @@ class _SettingsPageState extends ConsumerState<_SettingsPage> {
           const SizedBox(height: 24),
           _buildSigningPreferences(),
           const SizedBox(height: 24),
+          _StoreReviewSettings(projects: widget.state.managedProjects),
+          const SizedBox(height: 24),
           const WorkbenchSectionHeading(
             title: '窗口与控制台',
             icon: Icons.terminal_outlined,
