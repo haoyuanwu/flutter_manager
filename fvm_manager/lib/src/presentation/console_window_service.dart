@@ -92,7 +92,8 @@ class ConsoleWindowService {
       try {
         final window = await WindowController.create(
           WindowConfiguration(
-            arguments: jsonEncode(payload),
+            // 启动参数会被窗口保留，日志由 consoleSync 发送。
+            arguments: jsonEncode({...payload, 'commandLog': ''}),
             hiddenAtLaunch: true,
           ),
         );
@@ -129,7 +130,9 @@ class ConsoleWindowService {
     required String consoleMode,
     required String buildTarget,
   }) async {
-    final actionChannelName = await _actionChannelNameFor(windowKey);
+    final actionChannelName =
+        _latestPayloads[windowKey]?['actionChannelName'] as String?;
+    if (actionChannelName == null) return;
     final payload = _payload(
       windowKey: windowKey,
       projectPath: projectPath,
@@ -215,7 +218,10 @@ class ConsoleWindowService {
 
   Future<void> close(String windowKey) async {
     final window = _windows.remove(windowKey);
-    _latestPayloads.remove(windowKey);
+    final latest = _latestPayloads.remove(windowKey);
+    final payload = latest == null
+        ? null
+        : {...latest, 'commandLog': '', 'tasks': const []};
     _pendingSync.remove(windowKey);
     final ready = _readySignals.remove(windowKey);
     if (ready != null && !ready.isCompleted) ready.complete();
@@ -229,6 +235,14 @@ class ConsoleWindowService {
       await window.hide();
     } on Object {
       // Window may already be closed by the user.
+    }
+    if (payload == null) return;
+    try {
+      await window
+          .invokeMethod<void>('consoleSync', payload)
+          .timeout(const Duration(seconds: 2));
+    } on Object {
+      // A destroyed window has already released the Dart state.
     }
   }
 

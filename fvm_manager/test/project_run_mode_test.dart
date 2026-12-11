@@ -157,6 +157,59 @@ void main() {
     );
   }
 
+  test('hot reload and stop clear only the current run log', () async {
+    final commands = _Commands();
+    final container = ProviderContainer(
+      overrides: [
+        fvmControllerProvider.overrideWith(_Controller.new),
+        flutterCommandServiceProvider.overrideWithValue(commands),
+        projectRepositoryProvider.overrideWithValue(_Repository()),
+      ],
+    );
+    addTearDown(container.dispose);
+    final controller = container.read(fvmControllerProvider.notifier);
+    String currentLog() => container.read(fvmControllerProvider).commandLog;
+
+    final phone = controller.runManagedProject();
+    commands.outputs.first('手机日志');
+    controller.selectDevice('desktop-id');
+    final desktop = controller.runManagedProject();
+    commands.outputs.last('桌面旧日志');
+    await controller.hotReloadManagedProject();
+    expect(currentLog(), contains('热重载 已触发'));
+    expect(currentLog(), isNot(contains('桌面旧日志')));
+    commands.outputs.last('热重载后的新输出');
+    expect(currentLog(), contains('热重载后的新输出'));
+
+    await controller.stopProjectCommand(commands.taskIds.last);
+    await desktop;
+    expect(currentLog(), isEmpty);
+    controller.selectConsoleTab(commands.taskIds.first);
+    expect(currentLog(), contains('手机日志'));
+
+    await controller.closeConsoleTab(commands.taskIds.first);
+    await phone;
+    expect(currentLog(), isEmpty);
+    expect(
+      container.read(fvmControllerProvider).consoleTabs.single.id,
+      commands.taskIds.last,
+    );
+  });
+
+  test('console caps long-running output and preserves recent text', () {
+    final logs = ProjectCommandLogBuffer();
+    const limit = ProjectCommandLogBuffer.maxLogLength;
+    expect(logs.append('run', '旧日志'), isFalse);
+    expect(logs.append('run', '😀${'a' * (limit - 1)}'), isTrue);
+    expect(logs.logFor('run'), 'a' * (limit - 1));
+    expect(logs.append('run', '最新输出'), isTrue);
+    expect(logs.logFor('run').length, limit);
+    expect(logs.tailFor('run'), endsWith('最新输出'));
+    logs.clear('run');
+    expect(logs.logFor('run'), isEmpty);
+    expect(logs.tailFor('run'), isEmpty);
+  });
+
   testWidgets(
     'switching devices keeps both runs and tab double click opens its console',
     (tester) async {

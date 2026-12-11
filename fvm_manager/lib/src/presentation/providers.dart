@@ -437,6 +437,7 @@ class FvmController extends Notifier<FvmState> {
   final Map<String, String> _consoleModes = {};
   final Map<String, ProjectRunMode> _activeRunModes = {};
   final Map<String, int> _mcpRuntimeCursors = {};
+  final Map<String, int> _mcpLogResetCursors = {};
   McpControlServer get _mcpControlServer => ref.read(mcpControlServerProvider);
   Future<void> _mcpSyncOperations = Future.value();
   String? _mainBuildConsoleProjectPath;
@@ -1443,20 +1444,26 @@ class FvmController extends Notifier<FvmState> {
     String? taskId, {
     required bool reload,
   }) async {
-    if (taskId == null || !_activeCommandTasks.containsKey(taskId)) return;
+    if (taskId == null ||
+        !_activeCommandTasks.containsKey(taskId) ||
+        _stoppingCommandTasks.contains(taskId)) {
+      return;
+    }
     if (_activeRunModes[taskId] == ProjectRunMode.release) {
       showStatus('Release 模式不支持热重载或热重启，请使用重新运行');
       return;
     }
     try {
-      if (!reload) {
-        if (_consoleTabById(taskId) != null) selectConsoleTab(taskId);
-        _clearCommandLogFor(taskId);
-      }
+      if (!reload && _consoleTabById(taskId) != null) selectConsoleTab(taskId);
+      _clearCommandLogFor(taskId);
       final service = ref.read(flutterCommandServiceProvider);
       reload
           ? await service.hotReload(taskId)
           : await service.hotRestart(taskId);
+      if (!_activeCommandTasks.containsKey(taskId) ||
+          _stoppingCommandTasks.contains(taskId)) {
+        return;
+      }
       final action = reload ? '热重载' : '项目热重启';
       _appendCommandLog(taskId, '\n[$action 已触发]\n');
       state = state.copyWith(statusMessage: '$action 命令已发送');
@@ -1997,9 +2004,11 @@ class FvmController extends Notifier<FvmState> {
 
   void _appendCommandLog(String tabId, String output) {
     if (_closedConsoleTabIds.contains(tabId)) return;
-    _commandLogs.append(tabId, output);
+    final trimmed = _commandLogs.append(tabId, output);
     final tab = _consoleTabById(tabId);
-    if (tab != null) _bumpMcpRuntimeCursor(tab.projectPath);
+    if (tab != null) {
+      _bumpMcpRuntimeCursor(tab.projectPath, logReset: trimmed);
+    }
     // 主窗口只显示选中标签的内容，其它标签只写缓冲/独立窗口。
     if (state.selectedConsoleTabId == tabId) {
       state = state.copyWith(commandLog: _commandLogs.logFor(tabId));
@@ -2079,6 +2088,7 @@ class FvmController extends Notifier<FvmState> {
     try {
       if (tab.running) {
         await stopProjectCommand(tabId);
+        await waitForProjectCommandExit(tabId);
       }
     } catch (error) {
       state = state.copyWith(errorMessage: _message(error));
@@ -2109,6 +2119,7 @@ class FvmController extends Notifier<FvmState> {
       if (tabIds.contains(tab.id)) {
         _closedConsoleTabIds.add(tab.id);
         _commandLogs.remove(tab.id);
+        _bumpMcpRuntimeCursor(tab.projectPath, logReset: true);
         _removeRunMetadata(tab.id);
         unawaited(ConsoleWindowService.instance.close(tab.id));
       } else {
@@ -3310,21 +3321,22 @@ class FvmController extends Notifier<FvmState> {
     await _selectMcpProject(arguments);
     final projectPath = state.selectedManagedProjectPath!;
     final taskId = _activeRunTaskForProject(projectPath);
-    if (taskId == null) {
-      throw Exception('当前项目没有正在运行的 Flutter Run');
+    if (taskId == null || _stoppingCommandTasks.contains(taskId)) {
+      throw Exception('当前项目没有可执行热重载或热重启的 Flutter Run');
     }
     if (_activeRunModes[taskId] == ProjectRunMode.release) {
       throw Exception('Release 模式不支持热重载或热重启，请重新运行项目');
     }
-    if (!reload) {
-      if (_consoleTabById(taskId) != null) selectConsoleTab(taskId);
-      _clearCommandLogFor(taskId);
-    }
+    if (!reload && _consoleTabById(taskId) != null) selectConsoleTab(taskId);
+    _clearCommandLogFor(taskId);
     final service = ref.read(flutterCommandServiceProvider);
     reload ? await service.hotReload(taskId) : await service.hotRestart(taskId);
     final action = reload ? 'hot_reload' : 'hot_restart';
     final label = reload ? '热重载' : '热重启';
-    _appendCommandLog(taskId, '\n[$label 已由 MCP 触发]\n');
+    if (_activeCommandTasks.containsKey(taskId) &&
+        !_stoppingCommandTasks.contains(taskId)) {
+      _appendCommandLog(taskId, '\n[$label 已由 MCP 触发]\n');
+    }
     return {
       'action': action,
       'sent': true,
@@ -3370,7 +3382,14 @@ class FvmController extends Notifier<FvmState> {
     var start = 0;
     var truncated = false;
     if (requestedAfter != null) {
-      if (requestedAfter <= log.length) {
+      final resetCursor = _mcpLogResetCursors[projectPath];
+      final afterCursor = arguments['afterCursor'] as int?;
+      final offsetInvalid =
+          resetCursor != null &&
+          (afterCursor == null || afterCursor < resetCursor);
+      if (!offsetInvalid &&
+          requestedAfter >= 0 &&
+          requestedAfter <= log.length) {
         start = requestedAfter;
       } else {
         truncated = true;
@@ -3423,6 +3442,7 @@ class FvmController extends Notifier<FvmState> {
       ..._mcpRuntimeSnapshot(projectPath, {
         ...arguments,
         'afterLogLength': afterLogLength,
+        'afterCursor': afterCursor,
       }),
     };
   }
@@ -3430,8 +3450,10 @@ class FvmController extends Notifier<FvmState> {
   int _mcpRuntimeCursor(String projectPath) =>
       _mcpRuntimeCursors[projectPath] ?? 0;
 
-  void _bumpMcpRuntimeCursor(String projectPath) {
-    _mcpRuntimeCursors[projectPath] = _mcpRuntimeCursor(projectPath) + 1;
+  void _bumpMcpRuntimeCursor(String projectPath, {bool logReset = false}) {
+    final cursor = _mcpRuntimeCursor(projectPath) + 1;
+    _mcpRuntimeCursors[projectPath] = cursor;
+    if (logReset) _mcpLogResetCursors[projectPath] = cursor;
   }
 
   Map<String, dynamic> _mcpCommandStarted(String action) {
@@ -3631,14 +3653,15 @@ class FvmController extends Notifier<FvmState> {
 
   void _finishCommandTask(String taskId) {
     final task = _activeCommandTasks.remove(taskId);
-    _stoppingCommandTasks.remove(taskId);
+    final stopped = _stoppingCommandTasks.remove(taskId);
     _removeRunMetadata(taskId);
     _setConsoleTabRunning(taskId, false);
     _syncSelectedCommandState();
-    if (task != null) {
+    if (stopped) {
+      _clearCommandLogFor(taskId);
+    } else if (task != null) {
       _bumpMcpRuntimeCursor(task.projectPath);
       _syncConsoleWindow(taskId);
-      // 标签保留历史输出；独立窗口也保留，由用户手动关闭。
     }
   }
 
@@ -3700,11 +3723,17 @@ class FvmController extends Notifier<FvmState> {
   }
 
   Future<void> stopProjectCommand(String taskId) async {
-    _stoppingCommandTasks.add(taskId);
+    if (!_activeCommandTasks.containsKey(taskId)) return;
+    final firstStop = _stoppingCommandTasks.add(taskId);
     state = state.copyWith(statusMessage: '正在停止命令…');
-    await ref
-        .read(flutterCommandServiceProvider)
-        .stop(taskId, gracefulFlutterRun: taskId.startsWith('run::'));
+    try {
+      await ref
+          .read(flutterCommandServiceProvider)
+          .stop(taskId, gracefulFlutterRun: taskId.startsWith('run::'));
+    } catch (_) {
+      if (firstStop) _stoppingCommandTasks.remove(taskId);
+      rethrow;
+    }
   }
 
   Future<void> waitForProjectCommandExit(String taskId) async {
@@ -3759,9 +3788,10 @@ class FvmController extends Notifier<FvmState> {
   }
 
   void _clearCommandLogFor(String tabId) {
+    final hadLog = _commandLogs.logFor(tabId).isNotEmpty;
     _commandLogs.clear(tabId);
     final tab = _consoleTabById(tabId);
-    if (tab != null) _bumpMcpRuntimeCursor(tab.projectPath);
+    if (tab != null) _bumpMcpRuntimeCursor(tab.projectPath, logReset: hadLog);
     if (state.selectedConsoleTabId == tabId) {
       state = state.copyWith(commandLog: '');
     }

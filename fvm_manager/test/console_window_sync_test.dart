@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -18,9 +19,15 @@ void main() {
     const key = 'run::/tmp/late-console';
     var registered = false;
     var shown = false;
+    String? startupLog;
     final received = <String>[];
     messenger.setMockMethodCallHandler(windows, (call) async {
-      if (call.method == 'createWindow') return 'late-engine';
+      if (call.method == 'createWindow') {
+        final arguments =
+            jsonDecode(call.arguments['arguments'] as String) as Map;
+        startupLog = arguments['commandLog'] as String;
+        return 'late-engine';
+      }
       if (call.method == 'window_show') shown = true;
       return null;
     });
@@ -53,6 +60,7 @@ void main() {
           .then((_) => opened = true),
     );
     await tester.pump();
+    expect(startupLog, isEmpty);
     service.markReady('/tmp/late-console', windowId: 'late-engine');
     await tester.pump();
     expect(
@@ -76,5 +84,8 @@ void main() {
       buildTarget: 'apk',
     );
     expect(received.last, contains('I/flutter: live output'));
+    await service.close(key);
+    expect(received.last, isEmpty);
+    expect(service.isTracking(key), isFalse);
   });
 }

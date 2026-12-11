@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -6,33 +7,43 @@ import 'process_runner.dart';
 
 /// 按控制台标签（会话/任务 ID）隔离日志，避免不同命令互相干扰。
 class ProjectCommandLogBuffer {
-  final Map<String, StringBuffer> _logs = {};
-  final Map<String, String> _tails = {};
+  static const maxLogLength = 128 * 1024;
+  static const _tailLength = 2000;
+  final Map<String, String> _logs = {};
 
-  String logFor(String tabId) => _logs[tabId]?.toString() ?? '';
+  String logFor(String tabId) => _logs[tabId] ?? '';
 
-  void append(String tabId, String output) {
-    _logs.putIfAbsent(tabId, StringBuffer.new).write(output);
-    if (output.length >= 2000) {
-      _tails[tabId] = output.substring(output.length - 2000);
-      return;
+  /// 返回是否淘汰了旧日志，以便增量读取方刷新偏移量。
+  bool append(String tabId, String output) {
+    final previous = logFor(tabId);
+    final overflow = previous.length + output.length - maxLogLength;
+    if (output.length >= maxLogLength) {
+      _logs[tabId] = _suffix(output, output.length - maxLogLength);
+    } else {
+      _logs[tabId] = overflow > 0
+          ? '${_suffix(previous, overflow)}$output'
+          : '$previous$output';
     }
-    final tail = '${_tails[tabId] ?? ''}$output';
-    _tails[tabId] = tail.length > 2000
-        ? tail.substring(tail.length - 2000)
-        : tail;
+    return overflow > 0;
   }
 
-  String tailFor(String tabId) => _tails[tabId] ?? '';
-
-  void clear(String tabId) {
-    _logs[tabId] = StringBuffer();
-    _tails.remove(tabId);
+  String tailFor(String tabId) {
+    final log = logFor(tabId);
+    return log.length <= _tailLength
+        ? log
+        : _suffix(log, log.length - _tailLength);
   }
 
-  void remove(String tabId) {
-    _logs.remove(tabId);
-    _tails.remove(tabId);
+  void clear(String tabId) => _logs.remove(tabId);
+
+  void remove(String tabId) => clear(tabId);
+
+  String _suffix(String text, int start) {
+    // 避免截断 UTF-16 代理对后把半个字符发给独立窗口。
+    final first = text.codeUnitAt(start);
+    return text.substring(
+      first >= 0xdc00 && first <= 0xdfff ? start + 1 : start,
+    );
   }
 
   /// 合并某项目下全部标签日志（MCP 兼容用）。
@@ -74,13 +85,7 @@ class FlutterCommandService {
       r'$ flutter '
       '${arguments.join(' ')}\n\n',
     );
-    process.stdout
-        .transform(const Utf8Decoder(allowMalformed: true))
-        .listen(onOutput);
-    process.stderr
-        .transform(const Utf8Decoder(allowMalformed: true))
-        .listen(onOutput);
-    return process.exitCode;
+    return _readOutputUntilExit(process, onOutput);
   }
 
   Future<int> runDart({
@@ -101,13 +106,7 @@ class FlutterCommandService {
       r'$ dart '
       '${arguments.join(' ')}\n\n',
     );
-    process.stdout
-        .transform(const Utf8Decoder(allowMalformed: true))
-        .listen(onOutput);
-    process.stderr
-        .transform(const Utf8Decoder(allowMalformed: true))
-        .listen(onOutput);
-    return process.exitCode;
+    return _readOutputUntilExit(process, onOutput);
   }
 
   Future<int> runExternal({
@@ -130,13 +129,42 @@ class FlutterCommandService {
       r'$ '
       '$executable ${(displayArguments ?? arguments).join(' ')}\n\n',
     );
-    process.stdout
-        .transform(const Utf8Decoder(allowMalformed: true))
-        .listen(onOutput);
-    process.stderr
-        .transform(const Utf8Decoder(allowMalformed: true))
-        .listen(onOutput);
-    return process.exitCode;
+    return _readOutputUntilExit(process, onOutput);
+  }
+
+  Future<int> _readOutputUntilExit(
+    Process process,
+    void Function(String) onOutput,
+  ) async {
+    const decoder = Utf8Decoder(allowMalformed: true);
+    final stdout = process.stdout.transform(decoder).listen(onOutput);
+    final stderr = process.stderr.transform(decoder).listen(onOutput);
+    (Object, StackTrace)? outputError;
+    final drained =
+        Future.wait([
+          stdout.asFuture<void>(),
+          stderr.asFuture<void>(),
+        ]).then<void>(
+          (_) {},
+          onError: (Object error, StackTrace stack) {
+            outputError = (error, stack);
+          },
+        );
+    try {
+      final exitCode = await process.exitCode;
+      // 子进程可能继承管道。保留末尾输出，也避免退出后永久持有订阅。
+      try {
+        await drained.timeout(const Duration(seconds: 1));
+      } on TimeoutException {
+        // 命令已退出，取消仍未关闭的输出流。
+      }
+      if (outputError case (final error, final stack)) {
+        Error.throwWithStackTrace(error, stack);
+      }
+      return exitCode;
+    } finally {
+      await Future.wait([stdout.cancel(), stderr.cancel()]);
+    }
   }
 
   Future<void> stop(String taskId, {bool gracefulFlutterRun = false}) async {
