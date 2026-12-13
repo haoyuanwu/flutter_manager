@@ -150,6 +150,8 @@ class FvmService {
 
   /// 尝试运行指定路径的 FVM，成功返回版本号，失败返回 null。
   Future<String?> _tryExecutable(String candidate) async {
+    // Windows 下即使文件不存在，cmd 也会启动并返回一个误导性的错误。
+    if (Platform.isWindows && !await File(candidate).exists()) return null;
     if (File(candidate).existsSync()) {
       StartupLog.write('fvm.probe.start', {'candidate': candidate});
     }

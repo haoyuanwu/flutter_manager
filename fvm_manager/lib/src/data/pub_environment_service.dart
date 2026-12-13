@@ -396,11 +396,15 @@ class PubEnvironmentService {
       add('/usr/local/sbin');
     }
     if (Platform.isWindows) {
-      for (final path in windowsSdkPaths([
-        ...paths,
-        Directory.current.path,
-        Platform.resolvedExecutable,
-      ])) {
+      for (final path in windowsSdkPaths(
+        [...paths, Directory.current.path, Platform.resolvedExecutable],
+        cacheRoots: {
+          for (final key in ['FVM_CACHE_PATH', 'FVM_HOME'])
+            if (_env(key)?.trim() case final String root when root.isNotEmpty)
+              root.replaceAll(RegExp(r'[\\/]+$'), ''),
+          if (home != null) ...['$home\\fvm', '$home\\.fvm'],
+        },
+      )) {
         add(path);
       }
     }
