@@ -19,10 +19,12 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
   final _failed = <ReviewStore>{};
   final _versionLoading = <(ReviewStore, StoreVersionKind)>{};
   final _versionErrors = <(ReviewStore, StoreVersionKind), String>{};
+  final _queriedPackages = <ReviewStore, String>{};
   bool _onlineRefreshPending = false;
   bool _onlineRefreshScheduled = false;
   int _versionRun = 0;
   final _uploads = <ReviewStore, StoreReviewUpload>{};
+  final _missingReferences = <ReviewStore>{};
   final _form = GlobalKey<FormState>();
   final _notesField = GlobalKey();
   final _versions = <String, Map<ReviewStore, ApkInfo>>{};
@@ -34,7 +36,8 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
   Map<ReviewStore, ApkInfo> get _packages => _versions[_version] ?? const {};
   ReviewRecord? _record;
   ReviewStore? _activeStore;
-  StoreVersionKind? _activeVersionQuery;
+  bool _uploading = false;
+  bool get _canRefreshVersions => !_working || _uploading;
   bool _working = false;
   String? _problem;
 
@@ -93,14 +96,17 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
   void _drainOnlineRefresh() {
     if (!_onlineRefreshPending ||
         _onlineRefreshScheduled ||
-        _working ||
+        !_canRefreshVersions ||
         !widget.visible) {
       return;
     }
     _onlineRefreshScheduled = true;
     scheduleMicrotask(() {
       _onlineRefreshScheduled = false;
-      if (!mounted || !widget.visible || !_onlineRefreshPending || _working) {
+      if (!mounted ||
+          !widget.visible ||
+          !_onlineRefreshPending ||
+          !_canRefreshVersions) {
         return;
       }
       final profile = ref.read(_storeCredentialProfile(_credentialScope));
@@ -128,18 +134,24 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
         ? StoreVersionKind.values
         : const [StoreVersionKind.online];
     final projectPath = _projectPath;
-    final packages = _packages;
+    final packages = {
+      ..._packages,
+      for (final entry in _uploads.entries)
+        if (_isUploaded(entry.key, credentials))
+          entry.key: _uploadedInfo(entry.value),
+    };
     final receipts = _record?.channels;
     if (credentials.isEmpty ||
         (projectPath == null && packages.isEmpty && receipts == null)) {
       return;
     }
     final run = ++_versionRun;
+    if (!_working) unawaited(_restoreUploads(run, credentials));
     final service = _service;
     final knownPackages = {
       for (final store in credentials.keys)
         store:
-            receipts?[store.name]?.packageName ?? packages[store]?.packageName,
+            packages[store]?.packageName ?? receipts?[store.name]?.packageName,
     };
     setState(() {
       _versionLoading
@@ -175,9 +187,9 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
         () async {
           final store = entry.key;
           final target =
-              receipts?[store.name]?.versionCode ??
-              int.tryParse(packages[store]?.versionCode ?? '');
-          for (final kind in kinds) {
+              int.tryParse(packages[store]?.versionCode ?? '') ??
+              receipts?[store.name]?.versionCode;
+          Future<void> refresh(StoreVersionKind kind) async {
             if (!_isVersionRunCurrent(run)) return;
             await _refreshVersion(
               service,
@@ -187,6 +199,14 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
               entry.value,
               versionCode: kind == StoreVersionKind.review ? target : null,
             );
+          }
+
+          if (store.sharesVersionQuery) {
+            await Future.wait(kinds.map(refresh));
+          } else {
+            for (final kind in kinds) {
+              await refresh(kind);
+            }
           }
         }(),
     ]);
@@ -200,17 +220,75 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
     String packageName, {
     int? versionCode,
   }) async {
+    // A submission or upload preflight can supersede a pending review query.
+    if (_queriedPackages[key.$1] != null &&
+        _queriedPackages[key.$1] != packageName) {
+      _status.removeWhere((other, _) => other.$1 == key.$1);
+      _versionErrors.removeWhere((other, _) => other.$1 == key.$1);
+    }
+    _queriedPackages[key.$1] = packageName;
+    final previous = _status[key];
+    final receipt = _record?.channels[key.$1.name];
+    bool current() =>
+        _isVersionRunCurrent(run) &&
+        _queriedPackages[key.$1] == packageName &&
+        (key.$2 == StoreVersionKind.online ||
+            (identical(previous, _status[key]) &&
+                identical(receipt, _record?.channels[key.$1.name])));
     try {
+      if (key == (ReviewStore.oppo, StoreVersionKind.review) &&
+          versionCode != null &&
+          receipt?.versionCode == versionCode &&
+          receipt?.packageName == packageName &&
+          receipt?.state == StoreReviewState.processing.label &&
+          (previous == null ||
+              previous.reviewState == StoreReviewState.processing)) {
+        final task = await service.refreshOppoTask(
+          credentials,
+          packageName,
+          versionCode,
+        );
+        if (!current()) return;
+        setState(() {
+          _status[key] = task;
+          _feedback[ReviewStore.oppo] =
+              task.reviewState == StoreReviewState.processed
+              ? '已提交'
+              : task.label;
+          if (task.reviewState == StoreReviewState.processingFailed) {
+            _failed.add(ReviewStore.oppo);
+          }
+        });
+        return;
+      }
+      // Selecting a local APK does not establish a remote OPPO publish task.
+      final hasSubmission =
+          receipt?.packageName == packageName &&
+          receipt?.versionCode == versionCode;
       final result = await service.query(
         key.$1,
         credentials,
         packageName,
         kind: key.$2,
-        versionCode: versionCode,
+        versionCode:
+            key == (ReviewStore.oppo, StoreVersionKind.review) && !hasSubmission
+            ? null
+            : versionCode,
       );
-      if (_isVersionRunCurrent(run)) setState(() => _status[key] = result);
+      if (current()) setState(() => _status[key] = result);
+    } on VivoDetailsProcessing {
+      if (current()) {
+        setState(() {
+          _status[key] = StoreVersionStatus.review(
+            previous?.reviewState ?? StoreReviewState.unknown,
+            code: previous?.code,
+            name: previous?.name,
+            detail: previous?.code == null ? '平台处理中，请稍后刷新' : '平台处理中 · 上次查询结果',
+          );
+        });
+      }
     } on Object catch (error) {
-      if (_isVersionRunCurrent(run)) {
+      if (current()) {
         setState(() => _versionErrors[key] = _message(error));
       }
     } finally {
@@ -275,10 +353,15 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
   }
 
   void _selectVersion(String? version, ReviewRecord? record) {
-    if (_version != null && _version != version) _notes.clear();
+    if (_version != version) {
+      if (_version != null) {
+        _notes.text = record?.notes ?? '';
+      } else if (_notes.text.isEmpty && record != null) {
+        _notes.text = record.notes;
+      }
+    }
     _version = version;
     _record = record;
-    if (record != null) _notes.text = record.notes;
     _resetResults();
   }
 
@@ -347,6 +430,7 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
           }
         } else {
           channels[store] = apk;
+          _missingReferences.remove(store);
           _uploads.remove(store);
         }
         if (_version == null) _selectVersion(apk.versionName, record);
@@ -389,16 +473,20 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
 
   void _resetResults() {
     _cancelVersionRefresh();
+    _queriedPackages.clear();
     _status.clear();
     _feedback.clear();
     _failed.clear();
     _uploads.clear();
+    _missingReferences.clear();
   }
 
   String _message(Object error) =>
       error is StoreReviewException ? error.message : '操作未完成，请检查本地文件或到平台官网确认';
 
   Future<void> _configure(ReviewStore store) async {
+    final before = _credentials[store];
+    final scope = _credentialScope;
     final name = _credentialScopeName(
       ref.read(fvmControllerProvider).managedProjects,
       _credentialScope,
@@ -410,13 +498,31 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
       scopeName: name,
       store: store,
     );
-    if (!mounted || !changed) return;
+    if (!mounted || !changed || scope != _credentialScope) return;
+    final profile = await ref
+        .read(_storeCredentialProfile(scope).future)
+        .onError((_, _) => const <ReviewStore, List<String>>{});
+    if (!mounted || scope != _credentialScope) return;
+    final after = profile[store];
+    final sameAccount =
+        before != null &&
+        after != null &&
+        store.acceptsCredentials(before) &&
+        store.acceptsCredentials(after) &&
+        Iterable<int>.generate(
+          store.credentialCount,
+        ).every((i) => before[i] == after[i]);
     setState(() {
       _cancelVersionRefresh();
-      _status.removeWhere((key, _) => key.$1 == store);
+      _status.removeWhere(
+        (key, _) =>
+            key.$1 == store &&
+            (!sameAccount || key.$2 == StoreVersionKind.online),
+      );
       _feedback.remove(store);
       _failed.remove(store);
-      _uploads.remove(store);
+      _missingReferences.remove(store);
+      if (!sameAccount) _uploads.remove(store);
     });
     _requestOnlineRefresh();
   }
@@ -427,53 +533,57 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
 
   Future<void> _query(ReviewStore store, StoreVersionKind kind) async {
     final receipt = _record?.channels[store.name];
-    final apk = _packages[store];
+    final apk = _isUploaded(store, _credentials)
+        ? _uploadedInfo(_uploads[store]!)
+        : _packages[store];
     final credentials = _credentials[store];
-    if (_working ||
+    final key = (store, kind);
+    if (!_canRefreshVersions ||
         credentials == null ||
-        _versionLoading.contains((store, kind))) {
+        _versionLoading.contains(key)) {
       return;
     }
+    final run = _versionRun;
     final projectPath = _projectPath;
-    var packageName = receipt?.packageName ?? apk?.packageName;
+    var packageName = apk?.packageName ?? receipt?.packageName;
     if (projectPath == null && packageName == null) {
       packageName = await _askPackage(store, kind);
-      if (packageName == null || !mounted) return;
+      if (packageName == null || !_isVersionRunCurrent(run)) return;
     }
 
-    _startOperation(store, null, versionQuery: kind);
-    _versionErrors.remove((store, kind));
+    setState(() {
+      _versionLoading.add(key);
+      _versionErrors.remove(key);
+    });
     try {
       if (packageName == null && projectPath != null) {
         packageName = await ref
             .read(localProjectServiceProvider)
             .readAndroidApplicationId(projectPath);
       }
+      if (!_isVersionRunCurrent(run)) return;
       if (!ReviewArtifact.isPackageName(packageName ?? '')) {
         throw const StoreReviewException(
           '未能从项目读取 Android 包名，请检查 applicationId 或选择该渠道 APK',
         );
       }
-      final status = await _service.query(
-        store,
-        credentials,
-        packageName!,
-        kind: kind,
-        versionCode:
-            receipt?.versionCode ?? int.tryParse(apk?.versionCode ?? ''),
-      );
-      if (!mounted) return;
-      setState(() {
-        _status[(store, kind)] = status;
-        _feedback.remove(store);
-      });
     } on Object catch (error) {
-      if (mounted) {
-        setState(() => _versionErrors[(store, kind)] = _message(error));
+      if (_isVersionRunCurrent(run)) {
+        setState(() {
+          _versionErrors[key] = _message(error);
+          _versionLoading.remove(key);
+        });
       }
-    } finally {
-      _finishOperation();
+      return;
     }
+    await _refreshVersion(
+      _service,
+      run,
+      key,
+      credentials,
+      packageName!,
+      versionCode: int.tryParse(apk?.versionCode ?? '') ?? receipt?.versionCode,
+    );
   }
 
   Future<String?> _askPackage(ReviewStore store, StoreVersionKind kind) =>
@@ -482,21 +592,276 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
         builder: (context) => _ReviewPackageDialog(store: store, kind: kind),
       );
 
-  bool _canUpload(
-    ReviewStore store,
-    Map<ReviewStore, List<String>> credentials,
-  ) =>
-      credentials.containsKey(store) &&
-      _packages.containsKey(store) &&
-      !(_record?.channels.containsKey(store.name) ?? false);
+  bool _operationBusy() {
+    if (_working) _notice('正在处理其他操作，请稍后再试');
+    return _working;
+  }
+
+  ApkInfo _uploadedInfo(StoreReviewUpload upload) {
+    final apk = upload.artifact;
+    return ApkInfo(
+      path: apk.path,
+      name: apk.name,
+      packageName: apk.packageName,
+      versionName: apk.versionName,
+      versionCode: apk.versionCode.toString(),
+    );
+  }
 
   bool _isUploaded(
     ReviewStore store,
     Map<ReviewStore, List<String>> credentials,
   ) => _uploads[store]?.matchesCredentials(credentials[store]) ?? false;
 
+  Future<void> _restoreUploads(
+    int run,
+    Map<ReviewStore, List<String>> credentials,
+  ) async {
+    final scope = _releaseScope;
+    if (scope == null) return;
+    final service = _service;
+    for (final store in credentials.keys) {
+      if (!_isVersionRunCurrent(run)) return;
+      // Restore independently of cached review state. Refreshing the status
+      // can unlock submission without another APK selection or upload.
+      if (store == ReviewStore.xiaomi ||
+          !_packages.containsKey(store) ||
+          _isUploaded(store, credentials)) {
+        continue;
+      }
+      final shown = _packages[store]!;
+      final values = credentials[store]!;
+      try {
+        final entries = await service.uploadHistory(store, values);
+        if (!_isVersionRunCurrent(run)) return;
+        final candidates = entries.where(
+          (entry) =>
+              entry.confirmed &&
+              entry.packageName == shown.packageName &&
+              entry.versionCode.toString() == shown.versionCode &&
+              entry.versionName == shown.versionName,
+        );
+        if (candidates.isEmpty) continue;
+        final apk = await _prepareApk(shown);
+        if (!_isVersionRunCurrent(run) ||
+            _working ||
+            _isUploaded(store, credentials)) {
+          continue;
+        }
+        final entry = candidates
+            .where((e) => e.fingerprint == apk.fingerprint)
+            .firstOrNull;
+        if (entry == null) continue;
+        final restored = service.restoreUpload(
+          store,
+          values,
+          apk,
+          scope,
+          entry,
+        );
+        setState(() {
+          if (restored == null) {
+            _missingReferences.add(store);
+          } else {
+            _uploads[store] = restored;
+            _missingReferences.remove(store);
+          }
+        });
+      } on Object {
+        // History is optional. A missing local file must not block other stores.
+      }
+    }
+  }
+
+  Future<void> _showUploadHistory(ReviewStore store) async {
+    if (_operationBusy()) return;
+    final credentials = _credentials[store];
+    if (credentials == null) return _configure(store);
+    final service = _service;
+    final project = _projectPath;
+    var package =
+        _packages[store]?.packageName ??
+        _manualPackage ??
+        _record?.channels[store.name]?.packageName;
+    if (package == null && project != null) {
+      try {
+        package = await ref
+            .read(localProjectServiceProvider)
+            .readAndroidApplicationId(project);
+      } on Object {
+        // Offer manual package entry if Gradle cannot resolve the application ID.
+      }
+    }
+    if (!mounted) return;
+    if (package == null && store.bindsDraftOnUpload) {
+      package = await _askPackage(store, StoreVersionKind.review);
+      if (!mounted || package == null) return;
+    }
+    final history = service.uploadHistory(store, credentials);
+    final remote = store.bindsDraftOnUpload && package != null
+        ? service.remotePackages(store, credentials, package)
+        : null;
+    final selected = await showDialog<StoreReviewUpload>(
+      context: context,
+      builder: (context) {
+        Widget option(
+          String title,
+          String id,
+          String version,
+          int code,
+          String subtitle, {
+          ReviewArtifact? draft,
+          ApkUploadEntry? entry,
+        }) {
+          final scope = _releaseScope ?? 'apk:$id';
+          final allowed =
+              (package == null || package == id) &&
+              (entry?.confirmed ?? true) &&
+              store != ReviewStore.xiaomi;
+          return ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(title),
+            subtitle: Text('$version ($code) · $id\n$subtitle'),
+            trailing: allowed
+                ? TextButton(
+                    onPressed: () {
+                      final upload = service.selectUploaded(
+                        store,
+                        credentials,
+                        scope,
+                        remote: draft,
+                        entry: entry,
+                      );
+                      if (upload == null) {
+                        Navigator.pop(context);
+                        _notice('上传凭据不可用，请重新上传 APK');
+                        return;
+                      }
+                      Navigator.pop(context, upload);
+                    },
+                    child: const Text('选择'),
+                  )
+                : null,
+          );
+        }
+
+        return AlertDialog(
+          title: Text('${store.label} · 已上传 APK'),
+          content: SizedBox(
+            width: 540,
+            height: 380,
+            child: ListView(
+              children: [
+                if (remote != null) ...[
+                  Text('平台草稿', style: Theme.of(context).textTheme.titleSmall),
+                  FutureBuilder<List<ReviewArtifact>>(
+                    future: remote,
+                    builder: (_, snapshot) {
+                      if (snapshot.hasError) {
+                        return Text(_message(snapshot.error!));
+                      }
+                      final items = snapshot.data;
+                      if (items == null) return const LinearProgressIndicator();
+                      if (items.isEmpty) return const Text('平台未返回可选的草稿 APK');
+                      return Column(
+                        children: [
+                          for (final apk in items)
+                            option(
+                              apk.name,
+                              apk.packageName,
+                              apk.versionName,
+                              apk.versionCode,
+                              '已关联',
+                              draft: apk,
+                            ),
+                        ],
+                      );
+                    },
+                  ),
+                  const Divider(height: 24),
+                ],
+                Text('本机上传记录', style: Theme.of(context).textTheme.titleSmall),
+                FutureBuilder<List<ApkUploadEntry>>(
+                  future: history,
+                  builder: (_, snapshot) {
+                    if (snapshot.hasError) return const Text('读取本机上传记录失败');
+                    final entries = snapshot.data;
+                    if (entries == null) return const LinearProgressIndicator();
+                    if (entries.isEmpty) return const Text('当前账号暂无本机上传记录');
+                    return Column(
+                      children: [
+                        for (final entry in entries)
+                          option(
+                            entry.name,
+                            entry.packageName,
+                            entry.versionName,
+                            entry.versionCode,
+                            '${_formatArtifactTime(entry.uploadedAt)}${entry.confirmed ? "" : " · 上传结果待确认"}\nSHA-256  ${entry.fingerprint}',
+                            entry: entry,
+                          ),
+                      ],
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('关闭'),
+            ),
+          ],
+        );
+      },
+    );
+    if (!mounted || selected == null) return;
+    final apk = selected.artifact;
+    final scope = _releaseScope ?? 'apk:${apk.packageName}';
+    if (_version != null && _version != apk.versionName) {
+      final confirmed = await _confirmChannels(
+        title: '切换到 ${apk.versionName}？',
+        confirmLabel: '切换版本',
+        files: {store: _uploadedInfo(selected)},
+        detail: '将同步切换各平台的版本和更新描述。',
+      );
+      if (!mounted || confirmed != true) return;
+    }
+    ReviewRecord? record;
+    try {
+      record = await service.recordFor(scope, apk.versionName);
+    } on Object catch (error) {
+      if (mounted) _notice(_message(error));
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      if (_projectPath == null) _manualPackage ??= apk.packageName;
+      _versions.putIfAbsent(apk.versionName, () => {});
+      if (_version != apk.versionName) _selectVersion(apk.versionName, record);
+      _cancelVersionRefresh();
+      _uploads[store] = selected;
+      _missingReferences.remove(store);
+      _feedback.remove(store);
+      _failed.remove(store);
+      _status.removeWhere((key, _) => key.$1 == store);
+    });
+    _requestOnlineRefresh();
+  }
+
   Future<void> _upload(ReviewStore store) async {
-    if (_working || !_canUpload(store, _credentials)) return;
+    if (_operationBusy()) return;
+    if (!_credentials.containsKey(store)) return _configure(store);
+    if (!_packages.containsKey(store) ||
+        _uploads[store]?.artifact.path.isEmpty == true) {
+      final old = _uploads[store];
+      await _chooseApk(store);
+      if (!mounted ||
+          !_packages.containsKey(store) ||
+          (old != null && identical(old, _uploads[store]))) {
+        return;
+      }
+    }
     try {
       await _uploadChannel(store);
     } finally {
@@ -516,10 +881,47 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
           : store == ReviewStore.xiaomi
           ? '正在核对 APK…'
           : '正在上传 APK…',
+      uploading: true,
     );
-    setState(() => _uploads.remove(store));
     try {
       final apk = await _prepareApk(shown);
+      if (store != ReviewStore.xiaomi) {
+        final previous = await _service.uploadHistory(
+          store,
+          credentials,
+          fingerprint: apk.fingerprint,
+        );
+        if (!mounted) return;
+        final current = _uploads[store];
+        final sameSession =
+            current?.artifact.fingerprint == apk.fingerprint &&
+            _isUploaded(store, _credentials);
+        if (previous.isNotEmpty || sameSession) {
+          final when = previous.isEmpty
+              ? '本次会话'
+              : _formatArtifactTime(previous.first.uploadedAt);
+          final confirmed = await _confirmChannels(
+            title: '重复上传至${store.label}？',
+            confirmLabel: '仍然上传',
+            cancelLabel: '跳过',
+            files: {store: shown},
+            detail: _missingReferences.contains(store)
+                ? '$when 上传过相同 APK，缺少可复用的上传凭据。继续会重新上传，提审前仍需确认。'
+                : previous.isNotEmpty && !previous.first.confirmed
+                ? '$when 上传相同文件时网关超时，平台可能已接收。继续将重新上传。'
+                : '$when 已上传相同文件（SHA-256 一致）。',
+          );
+          if (!mounted) return;
+          if (confirmed != true) {
+            setState(() => _feedback[store] = '已跳过重复上传 · $when');
+            return;
+          }
+        }
+      }
+      if (!mounted) return;
+      setState(() => _uploads.remove(store));
+      final reviewKey = (store, StoreVersionKind.review);
+      final priorStatus = _status[reviewKey];
       final upload = await _service.upload(
         store: store,
         credentials: credentials,
@@ -528,8 +930,18 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
       );
       if (mounted) {
         setState(() {
+          _missingReferences.remove(store);
           _uploads[store] = upload;
-          _feedback.remove(store);
+          if (identical(priorStatus, _status[reviewKey]) &&
+              upload.reviewAtUpload != null) {
+            _status[reviewKey] = upload.reviewAtUpload!;
+            _versionErrors.remove(reviewKey);
+          }
+          if (upload.historySaved) {
+            _feedback.remove(store);
+          } else {
+            _feedback[store] = '已上传，本机记录保存失败';
+          }
         });
       }
     } on Object catch (error) {
@@ -537,18 +949,32 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
     }
   }
 
-  Future<void> _submit(ReviewStore store) => _submitChannels([store]);
+  Future<void> _submit(ReviewStore store) async {
+    if (_operationBusy()) return;
+    if (!_credentials.containsKey(store)) return _configure(store);
+    if (!_isUploaded(store, _credentials)) {
+      if (store == ReviewStore.xiaomi) {
+        await _upload(store);
+      } else {
+        await _showUploadHistory(store);
+      }
+      if (!mounted || !_isUploaded(store, _credentials)) return;
+    }
+    await _submitChannels([store]);
+  }
 
   Future<void> _bulkUpload() async {
+    if (_operationBusy()) return;
     final credentials = _credentials;
     final stores = ReviewStore.values
         .where(
           (store) =>
-              _canUpload(store, credentials) &&
-              !_isUploaded(store, credentials),
+              credentials.containsKey(store) &&
+              _packages.containsKey(store) &&
+              _uploads[store]?.artifact.path.isEmpty != true,
         )
         .toList();
-    if (_working || stores.isEmpty) return;
+    if (stores.isEmpty) return _notice('请先配置平台凭证并选择本地 APK');
     final confirmed = await _confirmChannels(
       title: '确认批量上传',
       confirmLabel: '确认上传',
@@ -568,32 +994,59 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
 
   Future<void> _submitChannels(List<ReviewStore> stores) async {
     final credentials = _credentials;
+    if (_operationBusy()) return;
     final uploads = {
       for (final store in stores)
-        if (_canUpload(store, credentials) && _isUploaded(store, credentials))
-          store: _uploads[store]!,
+        if (_isUploaded(store, credentials)) store: _uploads[store]!,
     };
     final scope = _releaseScope;
-    if (_working || uploads.isEmpty || scope == null) return;
+    if (uploads.isEmpty || scope == null) return _notice('请先上传或选择已上传的 APK');
     if (!_form.currentState!.validate()) {
       await Scrollable.ensureVisible(_notesField.currentContext!);
       return;
     }
     final notes = _notes.text.trim();
+    final attachments = [
+      for (final (store, index, label) in const [
+        (ReviewStore.oppo, 2, 'OPPO 软件版权证明图片'),
+        (ReviewStore.vivo, 3, 'vivo 版权材料'),
+        (ReviewStore.xiaomi, 5, '小米应用图标'),
+      ])
+        if (uploads.containsKey(store))
+          if (credentials[store]?.elementAtOrNull(index)?.trim()
+              case final String path when path.isNotEmpty)
+            '\n$label · $path',
+    ];
+    final remindVivo =
+        uploads.containsKey(ReviewStore.vivo) &&
+        (notes.runes.length < 5 || notes.runes.length > 200);
+    final previous = uploads.keys
+        .where((store) => _record?.channels.containsKey(store.name) ?? false)
+        .map((store) => store.label)
+        .join('、');
     final confirmed = await _confirmChannels(
       title: uploads.length == 1
           ? '确认向${uploads.keys.single.label}提交审核'
           : '确认批量提交审核',
       confirmLabel: '确认提审',
-      files: {for (final store in uploads.keys) store: _packages[store]!},
+      files: {
+        for (final entry in uploads.entries)
+          entry.key: _uploadedInfo(entry.value),
+      },
       detail:
           '$notes\n\n审核通过后按平台的立即发布流程上架。'
+          '${attachments.join()}'
+          '${remindVivo ? '\nvivo 要求 5 至 200 字。继续将按原文发送，平台可能拒绝。' : ''}'
+          '${previous.isEmpty ? '' : '\n$previous 已有提审记录，请确认是否再次提交。'}'
           '${uploads.containsKey(ReviewStore.xiaomi) ? '\n小米将在这一步上传并提审。' : ''}',
     );
     if (!mounted || confirmed != true) return;
     try {
       for (final entry in uploads.entries) {
         if (!mounted) return;
+        if (entry.key.optionalFields.isNotEmpty) {
+          entry.value.applySubmissionSettings(credentials[entry.key]!);
+        }
         await _submitChannel(entry.key, entry.value, scope, notes);
       }
     } finally {
@@ -606,6 +1059,7 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
     required String confirmLabel,
     required Map<ReviewStore, ApkInfo> files,
     String? detail,
+    String cancelLabel = '取消',
   }) => showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
@@ -625,7 +1079,7 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
+          child: Text(cancelLabel),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(context, true),
@@ -653,8 +1107,16 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
       );
       if (mounted) {
         setState(() {
-          _feedback.remove(store);
+          if (store == ReviewStore.oppo &&
+              upload.oppoTask?.reviewState == StoreReviewState.processing) {
+            _feedback[store] = '发布处理中';
+          } else if (upload.historySaved) {
+            _feedback[store] = '已提交';
+          } else {
+            _feedback[store] = '已提交，本机上传记录保存失败';
+          }
           _status.remove((store, StoreVersionKind.review));
+          _versionErrors.remove((store, StoreVersionKind.review));
         });
       }
     } on Object catch (error) {
@@ -665,8 +1127,10 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
         if (mounted) {
           setState(() {
             _record = record;
-            if (record?.channels.containsKey(store.name) ?? false) {
-              _uploads.remove(store);
+            if (store == ReviewStore.oppo && upload.oppoTask != null) {
+              final key = (store, StoreVersionKind.review);
+              _status[key] = upload.oppoTask!;
+              _versionErrors.remove(key);
             }
           });
         }
@@ -678,23 +1142,26 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
 
   void _startOperation(
     ReviewStore store,
-    String? message, {
-    StoreVersionKind? versionQuery,
+    String message, {
+    bool uploading = false,
   }) => setState(() {
     _working = true;
     _activeStore = store;
-    _activeVersionQuery = versionQuery;
+    _uploading = uploading;
     _failed.remove(store);
-    if (message == null) {
-      _feedback.remove(store);
-    } else {
-      _feedback[store] = message;
-    }
+    _feedback[store] = message;
   });
 
   void _showOperationError(ReviewStore store, Object error) {
     if (mounted) {
       setState(() {
+        if (error is StoreReviewInProgress) {
+          final key = (store, StoreVersionKind.review);
+          _status[key] = error.status;
+          _versionErrors.remove(key);
+          _feedback.remove(store);
+          return;
+        }
         _failed.add(store);
         _feedback[store] = _message(error);
       });
@@ -706,7 +1173,7 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
       setState(() {
         _working = false;
         _activeStore = null;
-        _activeVersionQuery = null;
+        _uploading = false;
       });
       _drainOnlineRefresh();
     }
@@ -757,9 +1224,9 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
       case _WebsiteAction.copy:
         try {
           await Clipboard.setData(ClipboardData(text: store.website));
-          if (mounted) _websiteNotice('已复制官网链接');
+          if (mounted) _notice('已复制官网链接');
         } on Object {
-          if (mounted) _websiteNotice('无法复制链接');
+          if (mounted) _notice('无法复制链接');
         }
       case _WebsiteAction.browser:
         await _chooseWebsiteBrowser(store);
@@ -809,11 +1276,11 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
       }
       await opener.openUrlInBrowser(store.website, selected);
     } on Object {
-      if (mounted) _websiteNotice('无法使用所选浏览器打开官网');
+      if (mounted) _notice('无法使用所选浏览器打开官网');
     }
   }
 
-  void _websiteNotice(String message) => ScaffoldMessenger.of(
+  void _notice(String message) => ScaffoldMessenger.of(
     context,
   ).showSnackBar(SnackBar(content: Text(message)));
 
@@ -911,25 +1378,13 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
     final hasTargets =
         _projectPath != null ||
         _packages.isNotEmpty ||
+        _uploads.isNotEmpty ||
         (_record?.channels.isNotEmpty ?? false);
     final canRefresh =
-        !_working &&
+        _canRefreshVersions &&
         _versionLoading.isEmpty &&
         credentials.isNotEmpty &&
         hasTargets;
-    final canUpload =
-        !_working &&
-        ReviewStore.values.any(
-          (store) =>
-              _canUpload(store, credentials) &&
-              !_isUploaded(store, credentials),
-        );
-    final canSubmit =
-        !_working &&
-        ReviewStore.values.any(
-          (store) =>
-              _canUpload(store, credentials) && _isUploaded(store, credentials),
-        );
     final actions = Wrap(
       alignment: WrapAlignment.end,
       crossAxisAlignment: WrapCrossAlignment.center,
@@ -944,14 +1399,12 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
           icon: const Icon(Icons.refresh),
         ),
         OutlinedButton.icon(
-          onPressed: canUpload ? _bulkUpload : null,
+          onPressed: _bulkUpload,
           icon: const Icon(Icons.file_upload_outlined),
           label: const Text('批量上传'),
         ),
         FilledButton.icon(
-          onPressed: canSubmit
-              ? () => _submitChannels(ReviewStore.values)
-              : null,
+          onPressed: () => _submitChannels(ReviewStore.values),
           icon: const Icon(Icons.send_outlined),
           label: const Text('批量提审'),
         ),
@@ -1110,26 +1563,15 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
             trailing: TextFormField(
               key: _notesField,
               controller: _notes,
-              enabled: !_working,
-              readOnly: _record != null,
               minLines: 4,
               maxLines: 6,
-              maxLength: 200,
-              decoration: InputDecoration(
+              decoration: const InputDecoration(
                 labelText: '更新描述',
                 alignLabelWithHint: true,
-                hintText: '所有渠道共用',
-                suffixIcon: _record == null
-                    ? null
-                    : const Tooltip(
-                        message: '本版本已保存更新描述',
-                        child: Icon(Icons.lock_outline, size: 18),
-                      ),
+                hintText: '用于下次提审的所有选中渠道',
               ),
-              validator: (text) {
-                final size = text?.trim().runes.length ?? 0;
-                return size >= 5 && size <= 200 ? null : '请输入 5–200 字符';
-              },
+              validator: (text) =>
+                  (text ?? '').trim().isEmpty ? '请输入更新描述' : null,
             ),
           ),
           if (_working && _activeStore == null) ...[
@@ -1160,38 +1602,89 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
   }) {
     final ready = credentials.containsKey(store);
     final receipt = _record?.channels[store.name];
-    final apk = _packages[store];
     final combined = store == ReviewStore.xiaomi;
     final uploaded = _isUploaded(store, credentials);
-    final canOperate = !_working && _canUpload(store, credentials);
-    final busy = _activeStore == store && _activeVersionQuery == null;
+    final apk = uploaded ? _uploadedInfo(_uploads[store]!) : _packages[store];
+    final busy = _activeStore == store;
     final failed = _failed.contains(store);
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final (stage, tone) = switch (receipt?.state) {
-      '已提交' => ('已提交', _ReviewTone.success),
-      final String value => (value, _ReviewTone.warning),
-      null when failed => ('操作失败', _ReviewTone.error),
-      null when busy => ('处理中', _ReviewTone.active),
-      null when uploaded && combined => ('已就绪', _ReviewTone.active),
-      null when uploaded && store.bindsDraftOnUpload => (
+    final code = int.tryParse(apk?.versionCode ?? '') ?? receipt?.versionCode;
+    final matchesReceipt =
+        receipt != null &&
+        receipt.versionCode == code &&
+        (apk == null || apk.packageName == receipt.packageName) &&
+        (!uploaded ||
+            _uploads[store]!.artifact.fingerprint == receipt.fingerprint);
+    StoreVersionStatus? current(StoreVersionKind kind) =>
+        _versionErrors.containsKey((store, kind))
+        ? null
+        : _status[(store, kind)];
+    final review = current(StoreVersionKind.review);
+    final online = current(StoreVersionKind.online);
+    final sameReview = code != null && review?.code == code;
+    final task = sameReview && review!.isPublishTask ? review : null;
+    final sameLive =
+        code != null && online?.code == code && online?.label == '已上架';
+    final receiptState = matchesReceipt ? receipt.state : null;
+    final submitted = _feedback[store] == '已提交' || receiptState == '已提交';
+    final (stage, tone) = switch (true) {
+      _ when busy => ('处理中', _ReviewTone.active),
+      _ when task?.reviewState == StoreReviewState.processingFailed => (
+        '发布处理失败',
+        _ReviewTone.error,
+      ),
+      _
+          when failed &&
+              uploaded &&
+              (store == ReviewStore.oppo || store == ReviewStore.vivo) =>
+        ('APK 已上传 · 提审失败', _ReviewTone.error),
+      _ when failed => ('操作失败', _ReviewTone.error),
+      _ when sameLive => ('该版本已上架', _ReviewTone.success),
+      _ when sameReview && review!.reviewing => ('该版本审核中', _ReviewTone.active),
+      _
+          when sameReview &&
+              review!.reviewState == StoreReviewState.pendingRelease =>
+        ('该版本待上架', _ReviewTone.warning),
+      _ when sameReview && review!.reviewState == StoreReviewState.approved => (
+        '该版本审核通过',
+        _ReviewTone.success,
+      ),
+      _ when task?.reviewState == StoreReviewState.processing => (
+        '发布处理中',
+        _ReviewTone.active,
+      ),
+      _ when task?.reviewState == StoreReviewState.processed => (
+        '发布处理成功',
+        _ReviewTone.success,
+      ),
+      _ when submitted => ('已提交', _ReviewTone.success),
+      _ when receiptState != null => (receiptState, _ReviewTone.warning),
+      _ when uploaded && combined => ('已就绪', _ReviewTone.active),
+      _ when uploaded && store.bindsDraftOnUpload => (
         '已关联',
         _ReviewTone.success,
       ),
-      null when uploaded => ('已上传', _ReviewTone.success),
-      null when loadingCredentials => ('读取凭证', _ReviewTone.active),
-      null when !ready => ('未配置', _ReviewTone.warning),
-      null when apk == null => ('待选包', _ReviewTone.neutral),
-      null => ('待上传', _ReviewTone.neutral),
+      _
+          when uploaded &&
+              (store == ReviewStore.oppo || store == ReviewStore.vivo) =>
+        ('已上传 · 待提审关联', _ReviewTone.active),
+      _ when uploaded => ('已上传', _ReviewTone.success),
+      _ when _missingReferences.contains(store) => (
+        '已上传 · 需补传',
+        _ReviewTone.warning,
+      ),
+      _ when loadingCredentials => ('读取凭证', _ReviewTone.active),
+      _ when !ready => ('未配置', _ReviewTone.warning),
+      _ when apk == null => ('待选包', _ReviewTone.neutral),
+      _ => ('待上传', _ReviewTone.neutral),
     };
+    final feedback = !busy && task != null && !sameLive
+        ? task.detail
+        : _feedback[store];
     final versionTiles = [
       for (final kind in StoreVersionKind.values)
-        _versionTile(
-          store,
-          kind,
-          canRefresh: ready && !_working,
-          receipt: receipt,
-        ),
+        _versionTile(store, kind, canRefresh: ready && _canRefreshVersions),
     ];
     return WorkbenchPanel(
       padding: AppSpacing.cardPaddingSmall,
@@ -1223,6 +1716,13 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
                     fontWeight: FontWeight.w700,
                   ),
                 ),
+              ),
+              IconButton(
+                tooltip: '选择已上传 APK',
+                onPressed: ready && !_working
+                    ? () => _showUploadHistory(store)
+                    : null,
+                icon: const Icon(Icons.history, size: 19),
               ),
               IconButton(
                 tooltip: ready ? '修改凭证' : '配置凭证',
@@ -1258,16 +1758,27 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
               children: versionTiles,
             ),
           const SizedBox(height: AppSpacing.md),
-          _channelArtifact(
-            store,
-            apk,
-            hasProject: hasProject,
-            canChoose: receipt == null,
-          ),
+          _channelArtifact(store, apk, hasProject: hasProject),
+          if (combined && review?.code != null)
+            Text(
+              '小米最新推送 · ${_versionText(review!)}',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+          if (apk == null && matchesReceipt)
+            Text(
+              '本机记录 · ${receipt.packageName} · versionCode ${receipt.versionCode}',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
+            ),
           Align(
             alignment: Alignment.centerLeft,
             child: Tooltip(
-              message: uploaded && !store.bindsDraftOnUpload && !combined
+              message: stage == '已上传 · 待提审关联' && store == ReviewStore.oppo
+                  ? 'APK 已上传到 OPPO 资源服务器。提交审核并处理成功后才会生成新版本。'
+                  : stage == '已上传 · 待提审关联'
                   ? '提交审核时关联 APK'
                   : stage,
               child: _ReviewStatusBadge(label: stage, tone: tone),
@@ -1277,7 +1788,10 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
             const SizedBox(height: AppSpacing.sm),
             const LinearProgressIndicator(),
           ],
-          if (_feedback[store] case final feedback?)
+          if (feedback != null &&
+              feedback != '已提交' &&
+              feedback != '发布处理中' &&
+              feedback != stage)
             Padding(
               padding: const EdgeInsets.only(top: AppSpacing.sm),
               child: Semantics(
@@ -1300,14 +1814,14 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
             runSpacing: AppSpacing.xs,
             children: [
               OutlinedButton.icon(
-                onPressed: canOperate ? () => _upload(store) : null,
+                onPressed: () => _upload(store),
                 icon: const Icon(Icons.file_upload_outlined, size: 18),
                 label: Text(
                   combined ? '准备 APK' : (uploaded ? '重新上传 APK' : '上传 APK'),
                 ),
               ),
               FilledButton.icon(
-                onPressed: canOperate && uploaded ? () => _submit(store) : null,
+                onPressed: () => _submit(store),
                 icon: const Icon(Icons.send_outlined, size: 18),
                 label: Text(combined ? '上传并提审' : '提交审核'),
               ),
@@ -1322,7 +1836,6 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
     ReviewStore store,
     ApkInfo? apk, {
     required bool hasProject,
-    required bool canChoose,
   }) {
     final theme = Theme.of(context);
     final details = Row(
@@ -1342,7 +1855,7 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
                 Text(hasProject ? '未匹配 APK' : '未选择 APK')
               else ...[
                 Tooltip(
-                  message: apk.path,
+                  message: apk.path.isEmpty ? '已选择上传记录' : apk.path,
                   child: Text(
                     apk.name,
                     style: theme.textTheme.titleSmall,
@@ -1363,7 +1876,7 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
         ),
       ],
     );
-    if (!canChoose) return details;
+
     final choose = TextButton(
       onPressed: _working ? null : () => _chooseApk(store),
       child: Text(apk == null ? '选择 APK' : '更换 APK'),
@@ -1380,40 +1893,50 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
     );
   }
 
+  String _versionText(StoreVersionStatus status) => [
+    ?status.name,
+    if (status.code != null) 'versionCode ${status.code}',
+  ].join(' · ');
+
   Widget _versionTile(
     ReviewStore store,
     StoreVersionKind kind, {
     required bool canRefresh,
-    required ReviewReceipt? receipt,
   }) {
     final key = (store, kind);
-    final status = _status[key];
-    final localReview =
-        kind == StoreVersionKind.review &&
-            status?.code == null &&
-            status?.name == null
-        ? receipt
-        : null;
-    final versionName = status?.name ?? (localReview == null ? null : _version);
-    final code = status?.code ?? localReview?.versionCode;
-    final version = [
-      ?versionName,
-      if (code != null) 'versionCode $code',
-    ].join(' · ');
     final error = _versionErrors[key];
-    final busy =
-        _versionLoading.contains(key) ||
-        (_activeStore == store && _activeVersionQuery == kind);
+    final busy = _versionLoading.contains(key);
+    final raw = _status[key];
+    // A local submission receipt and an OPPO transfer task belong to the
+    // selected APK, never to the store's reported review version.
+    final status = error != null || raw?.isPublishTask == true ? null : raw;
+    final live = _status[(store, StoreVersionKind.online)];
+    final published =
+        kind == StoreVersionKind.review &&
+        live?.label == '已上架' &&
+        live?.code != null &&
+        status?.code == live?.code &&
+        status?.reviewState == StoreReviewState.approved;
+    final version =
+        published ||
+            status == null ||
+            store == ReviewStore.xiaomi && kind == StoreVersionKind.review
+        ? ''
+        : _versionText(status);
     final label =
-        error ?? (busy ? '查询中' : status?.label ?? localReview?.state ?? '待查询');
-    final waiting =
-        status == null && localReview == null && !busy && error == null;
+        error ??
+        (busy
+            ? '查询中'
+            : published
+            ? StoreReviewState.none.label
+            : status?.label ?? '待查询');
+    final waiting = status == null && !busy && error == null;
     final tone = switch (label) {
       _ when error != null => _ReviewTone.error,
-      '审核未通过' || '已撤回' || '已下架' => _ReviewTone.error,
+      '审核未通过' || '已撤回' || '已下架' || '已冻结' || '发布处理失败' => _ReviewTone.error,
       '已上架' || '审核通过' => _ReviewTone.success,
-      '审核中' || '查询中' => _ReviewTone.active,
-      '审核通过，待上架' => _ReviewTone.warning,
+      '审核中' || '查询中' || '平台处理中' => _ReviewTone.active,
+      '审核通过，待上架' || '审核状态待确认' || '上次确认' => _ReviewTone.warning,
       _ => _ReviewTone.neutral,
     };
     final theme = Theme.of(context);
@@ -1466,7 +1989,7 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
                 children: [
                   if (version.isNotEmpty)
                     Text(
-                      localReview == null ? version : '本机记录 · $version',
+                      version,
                       style: theme.textTheme.titleSmall?.copyWith(
                         fontWeight: FontWeight.w700,
                       ),
@@ -1494,6 +2017,11 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
                             : colors.error,
                       ),
                     ),
+                  if (!busy &&
+                      !published &&
+                      error == null &&
+                      status?.detail != null)
+                    Text(status!.detail!, style: theme.textTheme.bodySmall),
                 ],
               ),
             ),
@@ -1594,8 +2122,103 @@ class _StoreCredentialDialogState extends State<_StoreCredentialDialog> {
   final _form = GlobalKey<FormState>();
   late final _fields = [
     for (var i = 0; i < widget.store.fields.length; i++)
-      TextEditingController(text: widget.initial?[i]),
+      TextEditingController(text: widget.initial?.elementAtOrNull(i)),
   ];
+
+  Future<void> _pickAttachment(
+    int index,
+    String label,
+    List<String> extensions,
+  ) async {
+    try {
+      final file = await openFile(
+        acceptedTypeGroups: [XTypeGroup(label: label, extensions: extensions)],
+      );
+      if (mounted && file != null) _fields[index].text = file.path;
+    } on Object {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('无法打开文件选择器，请手动输入文件路径')));
+      }
+    }
+  }
+
+  Widget _credentialField(int index) {
+    final store = widget.store;
+    final label = store.fields[index];
+    if (store == ReviewStore.vivo && index == 2) {
+      const devices = {'': '跟随官网', '1': '手机', '2': '手机和平板', '3': '平板'};
+      return DropdownButtonFormField<String>(
+        initialValue: _fields[index].text,
+        isExpanded: true,
+        decoration: InputDecoration(labelText: label),
+        items: [
+          for (final device in devices.entries)
+            DropdownMenuItem(value: device.key, child: Text(device.value)),
+        ],
+        onChanged: (value) => _fields[index].text = value ?? '',
+      );
+    }
+    final attachment = switch ((store, index)) {
+      (ReviewStore.oppo, 2) => '软件版权证明图片',
+      (ReviewStore.vivo, 3) => 'vivo 版权材料',
+      (ReviewStore.xiaomi, 5) => '小米应用图标',
+      _ => null,
+    };
+    final help = switch ((store, index)) {
+      (ReviewStore.oppo, 2) => 'JPG / PNG · 留空沿用官网 copyright_url',
+      (ReviewStore.vivo, 3) => 'JPG / PNG 小于 2 MB，或电子证书 PDF 小于 5 MB',
+      (ReviewStore.vivo, 4) => '最多 5 组，使用 testAccount 和 testPassword',
+      (ReviewStore.vivo, 5) => '账号管理 → 账号信息 · 与下方密钥配套填写',
+      (ReviewStore.xiaomi, 4) => '使用 zh_CN 结构，示例见「如何获取凭证」',
+      (ReviewStore.xiaomi, 5) => 'JPG / PNG · 留空不上传图标',
+      _ => null,
+    };
+    return TextFormField(
+      controller: _fields[index],
+      autofocus: index == 0,
+      obscureText: store.secretFields.contains(index),
+      autocorrect: false,
+      enableSuggestions: false,
+      maxLines: store == ReviewStore.xiaomi && index == 2 ? 5 : 1,
+      decoration: InputDecoration(
+        labelText: label,
+        helperText: help,
+        helperMaxLines: 2,
+        errorMaxLines: 3,
+        suffixIcon: attachment == null
+            ? null
+            : IconButton(
+                tooltip: '选择$attachment',
+                icon: const Icon(Icons.folder_open_outlined),
+                onPressed: () => _pickAttachment(index, attachment, [
+                  'jpg',
+                  'jpeg',
+                  'png',
+                  if (store == ReviewStore.vivo) 'pdf',
+                ]),
+              ),
+      ),
+      validator: (text) {
+        final value = text?.trim() ?? '';
+        if (!store.optionalFields.contains(index) && value.isEmpty) {
+          return '请填写$label';
+        }
+        if (index == 4 &&
+            (store == ReviewStore.vivo || store == ReviewStore.xiaomi)) {
+          return storeTestAccountError(store, value);
+        }
+        if (store == ReviewStore.vivo &&
+            (index == 5 || index == 6) &&
+            value.isEmpty &&
+            _fields[index == 5 ? 6 : 5].text.trim().isNotEmpty) {
+          return '请同时填写在架查询账号和密钥';
+        }
+        return null;
+      },
+    );
+  }
 
   @override
   void dispose() {
@@ -1630,28 +2253,20 @@ class _StoreCredentialDialogState extends State<_StoreCredentialDialog> {
                 ),
               ),
               const SizedBox(height: 8),
-              for (var i = 0; i < _fields.length; i++)
+              for (var i = 0; i < _fields.length; i++) ...[
+                if (widget.store == ReviewStore.vivo && i == 5) ...[
+                  const Divider(),
+                  Text(
+                    '线上版本查询（可选）',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
-                  child: TextFormField(
-                    controller: _fields[i],
-                    autofocus: i == 0,
-                    obscureText: widget.store.secretFields.contains(i),
-                    autocorrect: false,
-                    enableSuggestions: false,
-                    maxLines: widget.store == ReviewStore.xiaomi && i == 2
-                        ? 5
-                        : 1,
-                    decoration: InputDecoration(
-                      labelText: widget.store.fields[i],
-                    ),
-                    validator: (text) =>
-                        !widget.store.optionalFields.contains(i) &&
-                            (text == null || text.trim().isEmpty)
-                        ? '请填写${widget.store.fields[i]}'
-                        : null,
-                  ),
+                  child: _credentialField(i),
                 ),
+              ],
             ],
           ),
         ),

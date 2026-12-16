@@ -207,23 +207,29 @@ class _StoreCredentialGuide extends ConsumerWidget {
         '登录 OPPO 开放平台，进入「管理中心 → 产品 → 我的 API」。',
         '在「API 服务」的客户端应用页面新建应用，按页面提示申请软件商店 API 服务。',
         '将同一条客户端应用的 client_id 和 client_secret 填入 Client ID 和 Client Secret。',
+        '官网未返回 copyright_url 时，请选择软件版权证明图片。图片会在确认提审后上传，不使用电子证书 PDF。',
       ],
-      helpUrl: null,
+      helpUrl: 'https://open.oppomobile.com/documentation/page/info?id=10999',
     ),
     ReviewStore.vivo => (
       steps: const [
-        '登录 vivo 开放平台，进入「账号 → 账号管理 → API 管理」。',
+        '登录 vivo 开放平台，进入「管理中心 → 账号管理 → API 管理」。',
         '点击「立即开通」，开通 API 传包服务。此处使用正式环境凭证。',
         '将平台分配的 access_key 和 access_secret 填入 Access Key 和 Access Secret。',
+        '线上版本单独查询时，在「账号管理 → 账号信息」获取接口账号 account 和密钥 secret，填入「线上版本查询」。在「应用详情页 → 商店更新」确认已开通对应能力。',
+        '兼容设备默认跟随官网。若平台要求补交版权材料，可选择版权证明图片或电子证书 PDF。留空时不上传附件。',
+        '测试账号示例\n[{"testAccount":"账号","testPassword":"密码"}]',
       ],
-      helpUrl: null,
+      helpUrl: 'https://dev.vivo.com.cn/documentCenter/doc/326',
     ),
     ReviewStore.xiaomi => (
       steps: const [
         '登录小米澎湃 OS 开发者平台，进入「管理中心 → 自动发布接口」。',
         '下载公钥文件，用文本编辑器打开，将完整 PEM 文本填入「公钥或证书 PEM」。',
         '点击「获取私钥」，将平台生成的私钥填入「访问密码」。「账号邮箱」填写登录开发者平台的邮箱。',
-        '提审时还需提供应用的隐私政策 URL。需要审核测试账号时，可按官方文档填写结构化 JSON。',
+        '提审需要隐私政策 URL。应用图标留空时不上传，若平台要求补传，请选择 JPG 或 PNG。',
+        '测试账号示例\n{"zh_CN":{"accounts":[{"t":1,"a":"账号","p":"密码"}],"auditNotes":"审核说明"}}',
+        '登录方式 t 填 1 表示账号密码，填 2 表示手机号和验证码。最多可填 5 组。',
       ],
       helpUrl: 'https://dev.mi.com/xiaomihyperos/documentation/detail?pId=1134',
     ),
@@ -240,6 +246,18 @@ class _StoreCredentialGuide extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final guide = _guide;
+    Future<void> openGuide(String url) async {
+      try {
+        await ref.read(externalOpenerProvider).openUrl(url);
+      } on Object {
+        if (context.mounted) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(const SnackBar(content: Text('无法打开平台页面')));
+        }
+      }
+    }
+
     return AlertDialog(
       title: Text('${store.label} · 凭证获取方法'),
       scrollable: true,
@@ -266,20 +284,15 @@ class _StoreCredentialGuide extends ConsumerWidget {
         ),
       ),
       actions: [
+        if (store == ReviewStore.vivo)
+          TextButton.icon(
+            onPressed: () =>
+                openGuide('https://dev.vivo.com.cn/documentCenter/doc/240'),
+            icon: const Icon(Icons.open_in_new),
+            label: const Text('在架查询指引'),
+          ),
         TextButton.icon(
-          onPressed: () async {
-            try {
-              await ref
-                  .read(externalOpenerProvider)
-                  .openUrl(guide.helpUrl ?? store.website);
-            } on Object {
-              if (context.mounted) {
-                ScaffoldMessenger.of(
-                  context,
-                ).showSnackBar(const SnackBar(content: Text('无法打开平台页面')));
-              }
-            }
-          },
+          onPressed: () => openGuide(guide.helpUrl ?? store.website),
           icon: const Icon(Icons.open_in_new),
           label: Text(guide.helpUrl == null ? '打开开发者平台' : '查看官方指引'),
         ),

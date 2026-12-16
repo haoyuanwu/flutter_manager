@@ -33,9 +33,13 @@ class StoreReviewCredentials {
           ? await _loadMacCredential(key)
           : await _readProtectedFile(key);
       if (data == null) continue;
-      final values = (jsonDecode(utf8.decode(data)) as List).cast<String>();
-      if (values.length != store.fields.length) {
-        throw const StoreReviewException('凭证格式无法读取');
+      final values = store.expandCredentials(
+        (jsonDecode(utf8.decode(data)) as List).cast<String>(),
+      );
+      // Older profiles stored an optional local PDF path after the API credentials.
+      if (store == ReviewStore.oppo &&
+          values.last.toLowerCase().endsWith('.pdf')) {
+        values[2] = '';
       }
       result[store] = List.unmodifiable(values);
     }

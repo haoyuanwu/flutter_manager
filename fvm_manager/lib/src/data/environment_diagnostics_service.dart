@@ -276,17 +276,7 @@ class EnvironmentDiagnosticsService {
     }
 
     // 使用全局版本或第一个已安装版本
-    InstalledSdk? sdk;
-    if (state.globalVersion case final globalVersion?) {
-      sdk = state.installed
-          .where(
-            (item) =>
-                item.name == globalVersion ||
-                item.flutterVersion == globalVersion,
-          )
-          .firstOrNull;
-    }
-    sdk ??= state.installed.first;
+    final sdk = state.globalSdk ?? state.installed.first;
 
     final executable =
         '${sdk.directory}${Platform.pathSeparator}bin${Platform.pathSeparator}'

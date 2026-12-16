@@ -54,7 +54,10 @@ class _Overview extends ConsumerWidget {
               ),
               _MetricCard(
                 title: '当前全局版本',
-                value: state.globalVersion ?? '未设置',
+                value: state.globalFlutterVersion ?? '未设置',
+                subtitle: state.globalFlutterVersion != state.globalVersion
+                    ? 'FVM 目录 ${state.globalVersion}'
+                    : null,
                 icon: Icons.public,
                 accent: Theme.of(context).colorScheme.secondary,
                 onTap: () => onNavigate(2),

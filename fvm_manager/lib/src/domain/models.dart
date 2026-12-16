@@ -57,6 +57,14 @@ abstract class InstalledSdk with _$InstalledSdk {
   );
 }
 
+extension InstalledSdkVersion on InstalledSdk {
+  // FVM 的目录名可能是通道名，也可能在 SDK 原地升级后保留旧版本号。
+  String get releaseVersion {
+    final version = flutterVersion.trim();
+    return version.isEmpty ? name : version;
+  }
+}
+
 @freezed
 abstract class ConsoleTabInfo with _$ConsoleTabInfo {
   const factory ConsoleTabInfo({
@@ -140,4 +148,28 @@ abstract class FvmState with _$FvmState {
     @Default(false) bool apkSigningInProgress,
     @Default('') String apkSigningStatus,
   }) = _FvmState;
+}
+
+extension FvmSdkSelection on FvmState {
+  // default 指向的是 FVM 目录。切换和删除仍需使用该目录名。
+  InstalledSdk? get globalSdk =>
+      installed.where((sdk) => sdk.name == globalVersion).firstOrNull;
+
+  String? get globalFlutterVersion =>
+      globalSdk?.releaseVersion ?? globalVersion;
+
+  Map<String, InstalledSdk> get installedByRelease {
+    final result = <String, InstalledSdk>{};
+    for (final sdk in installed) {
+      final version = sdk.releaseVersion;
+      final existing = result[version];
+      // 多个目录包含相同版本时，优先显示全局 SDK，其次是同名目录。
+      if (existing == null ||
+          sdk.name == globalVersion ||
+          (existing.name != globalVersion && sdk.name == version)) {
+        result[version] = sdk;
+      }
+    }
+    return result;
+  }
 }

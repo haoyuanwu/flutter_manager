@@ -7,14 +7,18 @@ class _Versions extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final controller = ref.read(fvmControllerProvider.notifier);
+    final seenVersions = <String>{};
     final channelReleases = state.releases
-        .where((item) => item.channel == state.selectedChannel)
+        .where(
+          (item) =>
+              item.channel == state.selectedChannel &&
+              seenVersions.add(item.version),
+        )
         .toList();
     final releases = channelReleases.take(state.releaseDisplayLimit).toList();
     final hasMore = releases.length < channelReleases.length;
-    final installedNames = state.installed
-        .expand((sdk) => [sdk.name, sdk.flutterVersion])
-        .toSet();
+    final installedByRelease = state.installedByRelease;
+    final sdkByDirectory = {for (final sdk in state.installed) sdk.name: sdk};
     return Padding(
       padding: AppSpacing.pagePadding,
       child: Column(
@@ -94,16 +98,9 @@ class _Versions extends ConsumerWidget {
                           );
                         }
                         final release = releases[index];
-                        final installed = installedNames.contains(
-                          release.version,
-                        );
-                        final installedSdk = state.installed
-                            .where(
-                              (sdk) =>
-                                  sdk.name == release.version ||
-                                  sdk.flutterVersion == release.version,
-                            )
-                            .firstOrNull;
+                        final installedSdk =
+                            installedByRelease[release.version];
+                        final directorySdk = sdkByDirectory[release.version];
                         final downloading =
                             state.activeVersion == release.version;
                         final isGlobal =
@@ -126,7 +123,13 @@ class _Versions extends ConsumerWidget {
                             style: const TextStyle(fontWeight: FontWeight.w600),
                           ),
                           subtitle: Text(
-                            'Dart ${release.dartVersion ?? '-'}  ·  ${_date(release.releaseDate)}',
+                            [
+                              'Dart ${release.dartVersion ?? '-'}',
+                              _date(release.releaseDate),
+                              if (installedSdk != null &&
+                                  installedSdk.name != release.version)
+                                'FVM 目录 ${installedSdk.name}',
+                            ].join('  ·  '),
                           ),
                           trailing: downloading
                               ? OutlinedButton.icon(
@@ -136,7 +139,7 @@ class _Versions extends ConsumerWidget {
                                     '${(state.downloadProgress * 100).round()}% 取消',
                                   ),
                                 )
-                              : installed
+                              : installedSdk != null
                               ? Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
@@ -144,12 +147,10 @@ class _Versions extends ConsumerWidget {
                                     const SizedBox(width: 8),
                                     IconButton(
                                       tooltip: '打开 Flutter SDK 目录',
-                                      onPressed: installedSdk == null
-                                          ? null
-                                          : () => controller
-                                                .openInstalledFlutterDirectory(
-                                                  installedSdk.directory,
-                                                ),
+                                      onPressed: () => controller
+                                          .openInstalledFlutterDirectory(
+                                            installedSdk.directory,
+                                          ),
                                       icon: const Icon(Icons.folder_open),
                                     ),
                                     const SizedBox(width: 4),
@@ -157,8 +158,7 @@ class _Versions extends ConsumerWidget {
                                       onPressed: isGlobal
                                           ? null
                                           : () => controller.setGlobal(
-                                              installedSdk?.name ??
-                                                  release.version,
+                                              installedSdk.name,
                                             ),
                                       child: Text(isGlobal ? '当前全局' : '设为全局'),
                                     ),
@@ -176,8 +176,7 @@ class _Versions extends ConsumerWidget {
                                             ? '请先切换全局版本'
                                             : '删除此 Flutter 版本',
                                         onPressed:
-                                            installedSdk == null ||
-                                                isGlobal ||
+                                            isGlobal ||
                                                 state.removingVersion != null
                                             ? null
                                             : () => _confirmRemoval(
@@ -189,6 +188,16 @@ class _Versions extends ConsumerWidget {
                                         icon: const Icon(Icons.delete_outline),
                                       ),
                                   ],
+                                )
+                              : directorySdk != null
+                              ? Tooltip(
+                                  message:
+                                      'FVM 目录 ${directorySdk.name} 中的实际版本为 Flutter ${directorySdk.releaseVersion}，无法覆盖下载。',
+                                  child: Chip(
+                                    label: Text(
+                                      '目录已被 ${directorySdk.releaseVersion} 占用',
+                                    ),
+                                  ),
                                 )
                               : FilledButton.icon(
                                   onPressed:
@@ -223,7 +232,7 @@ class _Versions extends ConsumerWidget {
         icon: const Icon(Icons.warning_amber_rounded, color: Colors.orange),
         title: const Text('确认删除 Flutter 版本？'),
         content: Text(
-          '将从 FVM 缓存中删除 Flutter ${sdk.flutterVersion}，并释放对应磁盘空间。此操作不可撤销。\n\n${sdk.directory}',
+          '将从 FVM 缓存中删除 Flutter ${sdk.releaseVersion}，并释放对应磁盘空间。此操作不可撤销。\n\n${sdk.directory}',
         ),
         actions: [
           TextButton(
@@ -253,7 +262,7 @@ class _InstalledRow extends ConsumerWidget {
     final controller = ref.read(fvmControllerProvider.notifier);
     return ListTile(
       leading: const Icon(Icons.check_circle_outline, color: Colors.green),
-      title: Text('Flutter ${sdk.flutterVersion}'),
+      title: Text('Flutter ${sdk.releaseVersion}'),
       subtitle: Text('Dart ${sdk.dartVersion} · ${sdk.directory}'),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,

@@ -48,3 +48,17 @@ python3 scripts/release.py 1.2.12+18 --note "新增功能说明" --note "优化�
 
 - 可跨会话复用的项目操作流程写进仓库文档与本文件，不只留在聊天中；脚本参数或职责变更时同步更新 `scripts/RELEASING.md`。
 - 这里只记录规则和入口，不写令牌、密码、SSH 私钥或一次性任务进度。
+
+## Flutter 版本复用入口
+
+- `fvm_manager/lib/src/domain/models.dart` 中的 `FvmSdkSelection` 按 FVM 目录名定位全局 SDK。`globalFlutterVersion` 用于展示实际版本，Flutter 版本列表用 `installedByRelease` 匹配。切换、删除仍传 `InstalledSdk.name`，打开目录使用 `InstalledSdk.directory`。
+
+## 发布提审复用入口
+
+- `fvm_manager/lib/src/data/store_review_service.dart` 管理提审记录、共享描述和文件校验。渠道接口集中在 `store_review_channels.dart`，复用 Dio、crypto、encrypt 与 archive。
+- OPPO 截图处理见 `fvm_manager/lib/src/data/oppo_screenshots.dart`。系统命令通过同目录的 `ProcessRunner` 执行，macOS 使用 sips，Windows 使用 PowerShell 和 System.Drawing。
+- OPPO 普通包提审使用独立的软件版权证明 `copyright_url`。选定图片时通过文件上传接口取得地址，否则复用官网已有字段。不要用电子证书 PDF 覆盖图片。发布请求受理后只查询 `app/task-state`，不要自动重发 `app/upd`。线上版本缓存只保存已验证的版本号，展示前重新核对状态 111。
+- 设置和发布页共用 `_StoreCredentialDialog`，文件选择复用 `file_selector` 的 `openFile`。项目凭证由 `StoreReviewCredentials` 保存。
+- 小米和 vivo 的测试账号、附件格式校验复用 `fvm_manager/lib/src/data/store_review_materials.dart`。可选提交资料追加到凭证末尾，旧配置由 `ReviewStore.expandCredentials` 补齐。未选附件时省略对应字段。
+- vivo 文件直传使用 `app.upload.apk.app` 的流水号，确认提审后调用 `app.sync.update.app`。检查 `code` 和 `subCode`。审核用 `app.query.details`，线上版本优先用独立账号和密钥调用 `get-online-version`，参见 [vivo 商店更新](https://dev.vivo.com.cn/documentCenter/doc/240) 的安卓厂商通用技术文档第 1.4 节。仅有传包凭证时，详情需同时满足审核通过和已上架。历史版本明确标注上次确认。
+- 小米 `/dev/push` 同时上传和提审，`/dev/query` 的 `onlineVersionCode` 为 0 表示未上架，不能用 `updateVersion` 推断审核状态。各渠道的本机提交记录、传包任务和小米最新推送信息在 APK 区域展示，不填充审核版本。

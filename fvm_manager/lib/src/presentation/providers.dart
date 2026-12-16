@@ -852,13 +852,7 @@ class FvmController extends Notifier<FvmState> {
     }
 
     await download(release);
-    final installed = state.installed
-        .where(
-          (sdk) =>
-              sdk.name == release.version ||
-              sdk.flutterVersion == release.version,
-        )
-        .firstOrNull;
+    final installed = state.installedByRelease[release.version];
     if (installed != null && state.globalVersion == null) {
       await setGlobal(installed.name);
     }
@@ -3695,7 +3689,7 @@ class FvmController extends Notifier<FvmState> {
       StatusMenuService.instance.update(
         fvmVersion: state.fvmVersion ?? '未检测到',
         flutterVersion:
-            selectedProject?.fvmVersion ?? state.globalVersion ?? '未检测到',
+            selectedProject?.fvmVersion ?? state.globalFlutterVersion ?? '未检测到',
         projects: state.managedProjects
             .map(
               (project) => <String, String>{
@@ -4328,10 +4322,11 @@ class FvmController extends Notifier<FvmState> {
     state = state.copyWith(loading: true, errorMessage: null);
     try {
       await ref.read(fvmServiceProvider).setGlobal(version);
-      state = state.copyWith(
-        globalVersion: version,
-        statusMessage: '全局版本已切换为 $version',
+      final updated = state.copyWith(globalVersion: version);
+      state = updated.copyWith(
+        statusMessage: '全局版本已切换为 ${updated.globalFlutterVersion}',
       );
+      _publishStatusMenu();
     } catch (error) {
       state = state.copyWith(errorMessage: _message(error));
     } finally {
@@ -4412,14 +4407,14 @@ class FvmController extends Notifier<FvmState> {
     state = state.copyWith(
       removingVersion: sdk.name,
       errorMessage: null,
-      statusMessage: '正在删除 Flutter ${sdk.flutterVersion}…',
+      statusMessage: '正在删除 Flutter ${sdk.releaseVersion}…',
     );
     try {
       await ref.read(fvmServiceProvider).removeVersion(sdk.name);
       await refreshInstalled();
       _syncUpdateState();
       state = state.copyWith(
-        statusMessage: 'Flutter ${sdk.flutterVersion} 已删除',
+        statusMessage: 'Flutter ${sdk.releaseVersion} 已删除',
       );
     } catch (error) {
       state = state.copyWith(errorMessage: _message(error));

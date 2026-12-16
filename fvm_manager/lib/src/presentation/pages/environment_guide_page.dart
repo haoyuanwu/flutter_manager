@@ -400,6 +400,9 @@ class _FlutterPathSettingsState extends ConsumerState<_FlutterPathSettings> {
     final state = widget.state;
     final installed = state.installed;
     final globalVersion = state.globalVersion;
+    final defaultBin = Platform.isWindows
+        ? r'%FVM_CACHE_PATH%\default\bin'
+        : r'$FVM_CACHE_PATH/default/bin';
 
     return Card(
       child: Padding(
@@ -497,7 +500,7 @@ class _FlutterPathSettingsState extends ConsumerState<_FlutterPathSettings> {
                     if (globalVersion != null) ...[
                       const SizedBox(height: 8),
                       Text(
-                        '当前全局版本：$globalVersion',
+                        '当前全局版本：${state.globalFlutterVersion}',
                         style: TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w600,
@@ -533,8 +536,8 @@ class _FlutterPathSettingsState extends ConsumerState<_FlutterPathSettings> {
                     const SizedBox(height: 4),
                     Text(
                       globalVersion != null
-                          ? '~/.fvm/default/bin（当前指向 $globalVersion）'
-                          : '~/.fvm/default/bin（未设置全局版本）',
+                          ? '$defaultBin（FVM 目录 $globalVersion）'
+                          : '$defaultBin（未设置全局版本）',
                       style: TextStyle(
                         fontFamily: 'monospace',
                         fontSize: 13,
