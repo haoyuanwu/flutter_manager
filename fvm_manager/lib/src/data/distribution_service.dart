@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:yaml/yaml.dart';
+
+import 'android_gradle_project.dart';
 import 'external_opener.dart';
 
 enum DistributionArtifactType { apk, aab, ipa, hap, dmg, pkg, msix, exe, zip }
@@ -14,6 +16,8 @@ class DistributionArtifact {
     required this.type,
     required this.size,
     required this.modified,
+    this.changed,
+    this.copies = const [],
   });
 
   final String path;
@@ -21,6 +25,10 @@ class DistributionArtifact {
   final DistributionArtifactType type;
   final int size;
   final DateTime modified;
+  final DateTime? changed;
+
+  /// Other files folded into this row by the build scan.
+  final List<DistributionArtifact> copies;
 
   String get typeLabel => type.name.toUpperCase();
 
@@ -48,30 +56,54 @@ class DistributionService {
     'zip': DistributionArtifactType.zip,
   };
 
+  DistributionArtifactType? _typeOf(String name) {
+    final dot = name.lastIndexOf('.');
+    return dot < 0 ? null : _extensions[name.substring(dot + 1).toLowerCase()];
+  }
+
   Future<List<DistributionArtifact>> scanArtifacts(
     String projectPath, {
     bool deduplicate = true,
   }) async {
+    final native = await AndroidGradleProject.find(projectPath);
     final buildDirectory = Directory(
-      '$projectPath${Platform.pathSeparator}build',
+      '${native?.modulePath ?? projectPath}${Platform.pathSeparator}build',
     );
-    if (!await buildDirectory.exists()) return const [];
+    var scanDirectory = buildDirectory;
+    if (native != null) {
+      // 原生 Gradle 的 intermediates 目录可能很大，也会包含不可分发的中间 APK。
+      scanDirectory = Directory(
+        '${buildDirectory.path}${Platform.pathSeparator}outputs',
+      );
+      for (final directory in [buildDirectory, scanDirectory]) {
+        if (await FileSystemEntity.type(directory.path, followLinks: false) !=
+            FileSystemEntityType.directory) {
+          return const [];
+        }
+      }
+    } else if (!await buildDirectory.exists()) {
+      return const [];
+    }
 
     final artifacts = <DistributionArtifact>[];
-    await for (final entity in buildDirectory.list(
+    await for (final entity in scanDirectory.list(
       recursive: true,
       followLinks: false,
     )) {
       if (entity is! File) continue;
       final name = _fileName(entity.path);
-      final dot = name.lastIndexOf('.');
-      if (dot < 0) continue;
-      final type = _extensions[name.substring(dot + 1).toLowerCase()];
+      final type = _typeOf(name);
       if (type == null) continue;
-      if (!_isDistributionCandidate(entity.path, type, buildDirectory.path)) {
+      if (!_isDistributionCandidate(
+        entity.path,
+        type,
+        buildDirectory.path,
+        nativeAndroid: native != null,
+      )) {
         continue;
       }
       final stat = await entity.stat();
+      if (stat.type != FileSystemEntityType.file) continue;
       artifacts.add(
         DistributionArtifact(
           path: entity.path,
@@ -79,6 +111,7 @@ class DistributionService {
           type: type,
           size: stat.size,
           modified: stat.modified,
+          changed: stat.changed,
         ),
       );
     }
@@ -127,13 +160,96 @@ class DistributionService {
         final priority = _priority(a).compareTo(_priority(b));
         return priority != 0 ? priority : b.modified.compareTo(a.modified);
       });
-      final seen = <String>{};
+      final byDigest = <String, List<DistributionArtifact>>{};
       for (final artifact in group) {
-        if (seen.add(await _digest(artifact))) result.add(artifact);
+        byDigest.putIfAbsent(await _digest(artifact), () => []).add(artifact);
+      }
+      for (final matches in byDigest.values) {
+        final first = matches.first;
+        result.add(
+          matches.length == 1
+              ? first
+              : DistributionArtifact(
+                  path: first.path,
+                  name: first.name,
+                  type: first.type,
+                  size: first.size,
+                  modified: first.modified,
+                  changed: first.changed,
+                  copies: List.unmodifiable(matches.skip(1)),
+                ),
+        );
       }
     }
     result.sort((a, b) => b.modified.compareTo(a.modified));
     return result;
+  }
+
+  /// Delete exactly the files shown for confirmation. Never expand the set
+  /// from a later scan, which could include outputs of a new build.
+  Future<({int deleted, Map<String, String> failures})> deleteArtifacts(
+    String projectPath,
+    Iterable<DistributionArtifact> files,
+  ) async {
+    final native = await AndroidGradleProject.find(projectPath);
+    final buildPath =
+        '${native?.modulePath ?? projectPath}${Platform.pathSeparator}build';
+    final prefix = '$buildPath${Platform.pathSeparator}';
+    final failures = <String, String>{};
+    var deleted = 0;
+    for (final artifact in {for (final item in files) item.path: item}.values) {
+      final path = artifact.path;
+      try {
+        if (projectPath.trim().isEmpty ||
+            !path.startsWith(prefix) ||
+            _typeOf(_fileName(path)) != artifact.type ||
+            !_isDistributionCandidate(
+              path,
+              artifact.type,
+              buildPath,
+              nativeAndroid: native != null,
+            )) {
+          throw const FileSystemException('不属于当前项目的构建产物');
+        }
+        // Check every component, including build itself. A directory may have
+        // been replaced by a link while the confirmation dialog was open.
+        final parts = path
+            .substring(prefix.length)
+            .split(Platform.pathSeparator);
+        if (parts.any(
+          (part) =>
+              part.isEmpty ||
+              part == '.' ||
+              part == '..' ||
+              (Platform.isWindows && part.contains('/')),
+        )) {
+          throw const FileSystemException('产物路径无效');
+        }
+        var current = buildPath;
+        for (final part in parts) {
+          if (await FileSystemEntity.type(current, followLinks: false) !=
+              FileSystemEntityType.directory) {
+            throw const FileSystemException('产物目录不存在或为链接');
+          }
+          current = '$current${Platform.pathSeparator}$part';
+        }
+        final file = File(path);
+        final stat = await file.stat();
+        if (stat.type != FileSystemEntityType.file ||
+            stat.size != artifact.size ||
+            stat.modified != artifact.modified ||
+            stat.changed != artifact.changed ||
+            await FileSystemEntity.type(path, followLinks: false) !=
+                FileSystemEntityType.file) {
+          throw const FileSystemException('文件已变更或不存在，请重新扫描');
+        }
+        await file.delete();
+        deleted++;
+      } on FileSystemException catch (error) {
+        failures[path] = error.osError?.message ?? error.message;
+      }
+    }
+    return (deleted: deleted, failures: failures);
   }
 
   /// Capture before the build: editing pubspec during a long build must not
@@ -259,10 +375,7 @@ class DistributionService {
     if (selected == null) return null;
     final file = File(selected.path);
     final name = _fileName(file.path);
-    final dot = name.lastIndexOf('.');
-    final type = dot < 0
-        ? null
-        : _extensions[name.substring(dot + 1).toLowerCase()];
+    final type = _typeOf(name);
     if (type == null) throw Exception('不支持该文件类型：$name');
     final stat = await file.stat();
     return DistributionArtifact(
@@ -277,9 +390,18 @@ class DistributionService {
   bool _isDistributionCandidate(
     String path,
     DistributionArtifactType type,
-    String buildPath,
-  ) {
+    String buildPath, {
+    bool nativeAndroid = false,
+  }) {
     final normalized = path.replaceAll('\\', '/').toLowerCase();
+    if (nativeAndroid) {
+      final relative = normalized.substring(buildPath.length + 1);
+      return (type == DistributionArtifactType.apk &&
+              relative.startsWith('outputs/apk/') &&
+              !relative.startsWith('outputs/apk/androidtest/')) ||
+          (type == DistributionArtifactType.aab &&
+              relative.startsWith('outputs/bundle/'));
+    }
     if (normalized.startsWith(
       '${buildPath.replaceAll('\\', '/').toLowerCase()}/outputs/release/',
     )) {

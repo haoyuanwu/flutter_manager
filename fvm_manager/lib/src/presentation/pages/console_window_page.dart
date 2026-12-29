@@ -328,20 +328,21 @@ class _ConsoleWindowPageState extends State<ConsoleWindowPage> {
     ),
   );
 
+  bool get _isNativeAndroid =>
+      _consoleMode == 'androidBuild' || _consoleMode == 'androidRun';
+  bool get _isBuild =>
+      _consoleMode == 'build' || _consoleMode == 'androidBuild';
+
   Widget _header() => Row(
     children: [
-      Icon(
-        _consoleMode == 'build' ? Icons.inventory_2_outlined : Icons.terminal,
-      ),
+      Icon(_isBuild ? Icons.inventory_2_outlined : Icons.terminal),
       const SizedBox(width: 8),
       Expanded(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              _consoleMode == 'build'
-                  ? '$_projectTitle · 构建控制台'
-                  : _projectTitle,
+              _isBuild ? '$_projectTitle · 构建控制台' : _projectTitle,
               style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
             ),
             Text(
@@ -384,28 +385,31 @@ class _ConsoleWindowPageState extends State<ConsoleWindowPage> {
             FilledButton.icon(
               onPressed: running ? null : () => _runAction('run'),
               icon: const Icon(Icons.play_arrow),
-              label: const Text('Flutter Run'),
+              label: Text(_isNativeAndroid ? '运行应用' : 'Flutter Run'),
             ),
-            OutlinedButton.icon(
-              onPressed: supportsHot ? () => _runAction('hotReload') : null,
-              icon: const Icon(Icons.bolt),
-              label: const Text('热重载'),
-            ),
-            OutlinedButton.icon(
-              onPressed: supportsHot ? () => _runAction('hotRestart') : null,
-              icon: const Icon(Icons.restart_alt),
-              label: const Text('热重启'),
-            ),
+            if (!_isNativeAndroid)
+              OutlinedButton.icon(
+                onPressed: supportsHot ? () => _runAction('hotReload') : null,
+                icon: const Icon(Icons.bolt),
+                label: const Text('热重载'),
+              ),
+            if (!_isNativeAndroid)
+              OutlinedButton.icon(
+                onPressed: supportsHot ? () => _runAction('hotRestart') : null,
+                icon: const Icon(Icons.restart_alt),
+                label: const Text('热重启'),
+              ),
             OutlinedButton.icon(
               onPressed: running ? () => _runAction('rerun') : null,
               icon: const Icon(Icons.replay),
-              label: const Text('Rerun'),
+              label: Text(_isNativeAndroid ? '重新运行' : 'Rerun'),
             ),
-            OutlinedButton.icon(
-              onPressed: () => _runAction('devtools'),
-              icon: const Icon(Icons.open_in_browser),
-              label: const Text('DevTools'),
-            ),
+            if (!_isNativeAndroid)
+              OutlinedButton.icon(
+                onPressed: () => _runAction('devtools'),
+                icon: const Icon(Icons.open_in_browser),
+                label: const Text('DevTools'),
+              ),
           ],
         ),
       ),
@@ -521,25 +525,26 @@ class _ConsoleWindowPageState extends State<ConsoleWindowPage> {
                 ),
               ),
               const Spacer(),
-              FlutterStartupLockButton(
-                compact: true,
-                visible: hasFlutterStartupLockWarning(_commandLog),
-                inspect: () async => FlutterLockReport.fromJson(
-                  await ConsoleWindowService.instance.requestStartupLock(
-                    _actionChannelName,
-                    widget.projectPath,
+              if (!_isNativeAndroid)
+                FlutterStartupLockButton(
+                  compact: true,
+                  visible: hasFlutterStartupLockWarning(_commandLog),
+                  inspect: () async => FlutterLockReport.fromJson(
+                    await ConsoleWindowService.instance.requestStartupLock(
+                      _actionChannelName,
+                      widget.projectPath,
+                    ),
                   ),
-                ),
-                stop: (report, force) async => FlutterLockReport.fromJson(
-                  await ConsoleWindowService.instance.requestStartupLock(
-                    _actionChannelName,
-                    widget.projectPath,
-                    report: report.toJson(),
-                    force: force,
+                  stop: (report, force) async => FlutterLockReport.fromJson(
+                    await ConsoleWindowService.instance.requestStartupLock(
+                      _actionChannelName,
+                      widget.projectPath,
+                      report: report.toJson(),
+                      force: force,
+                    ),
                   ),
+                  rerun: () => _runAction('rerun'),
                 ),
-                rerun: () => _runAction('rerun'),
-              ),
               IconButton(
                 tooltip: '搜索输出',
                 onPressed: _openSearch,

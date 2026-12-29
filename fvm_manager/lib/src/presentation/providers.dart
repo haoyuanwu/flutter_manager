@@ -13,6 +13,7 @@ import 'package:desktop_multi_window/desktop_multi_window.dart'
     show WindowChannelException;
 import 'package:dio/dio.dart';
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -37,6 +38,7 @@ import '../data/fir_service.dart';
 import '../data/custom_command_parser.dart';
 import '../data/build_history_repository.dart';
 import '../data/local_project_service.dart';
+import '../data/native_android_service.dart';
 import '../data/project_icon_service.dart';
 import '../data/mcp_ai_setup_service.dart';
 import '../data/project_repository.dart';
@@ -391,6 +393,16 @@ final flutterCommandServiceProvider = Provider<FlutterCommandService>(
   ),
 );
 
+final nativeAndroidServiceProvider = Provider<NativeAndroidService>(
+  (ref) => NativeAndroidService(
+    ref.watch(flutterCommandServiceProvider),
+    ref.watch(processRunnerProvider),
+    ref.watch(pubEnvironmentServiceProvider),
+    ref.watch(apkInstallServiceProvider),
+    ref.watch(apkSigningServiceProvider),
+  ),
+);
+
 final flutterDeviceMonitorProvider = Provider<FlutterDeviceMonitor>((ref) {
   final monitor = FlutterDeviceMonitor(ref.watch(fvmServiceProvider));
   ref.onDispose(() => unawaited(monitor.dispose()));
@@ -426,6 +438,17 @@ final projectRunModesProvider =
     NotifierProvider<ProjectRunModes, Map<String, ProjectRunMode>>(
       ProjectRunModes.new,
     );
+
+/// A confirmation belongs to this request, even if the same file is retried.
+class DistributionUpload {
+  DistributionUpload._(this.filePath);
+
+  final String filePath;
+  final _token = CancelToken();
+  final _finished = Completer<void>();
+
+  Future<void> get finished => _finished.future;
+}
 
 class FvmController extends Notifier<FvmState> {
   final ProjectCommandLogBuffer _commandLogs = ProjectCommandLogBuffer();
@@ -598,9 +621,11 @@ class FvmController extends Notifier<FvmState> {
         fvmInstalled: version != null,
         fvmVersion: version,
       );
+      final native = _selectedManagedProject?.isNativeAndroid == true;
       if (version != null) {
-        unawaited(refreshInstalled());
-      } else {
+        unawaited(refreshInstalled(startDeviceMonitoring: !native));
+      }
+      if (native || version == null) {
         unawaited(_startDeviceMonitoringAfterDelay());
       }
       unawaited(_refreshReleaseMetadata(showNotice: true));
@@ -890,41 +915,15 @@ class FvmController extends Notifier<FvmState> {
     try {
       final service = ref.read(localProjectServiceProvider);
       final path = await service.chooseDirectory();
-      if (path == null) return;
-      state = state.copyWith(
-        loading: true,
-        errorMessage: null,
-        statusMessage: '正在读取 Flutter 项目信息…',
-      );
-      final inspected = await service.inspectProject(path);
-      final project = inspected.copyWith(
-        lastBuildTarget: _defaultBuildTarget(inspected),
-      );
-      final projects = await ref
-          .read(projectRepositoryProvider)
-          .upsert(state.managedProjects, project);
-      state = state.copyWith(
-        managedProjects: projects,
-        selectedManagedProjectPath: project.path,
-        selectedDeviceId: _availableProjectDevice(project),
-        selectedAndroidFlavors: project.selectedFlavors,
-        projectBuildTarget: project.lastBuildTarget,
-        projectBuildMode: project.lastBuildMode,
-        cleanBeforeBuild: project.cleanBeforeBuild,
-        androidTargetPlatform: project.androidTargetPlatform,
-        statusMessage: '已添加项目 ${project.displayName}',
-      );
-      _publishStatusMenu();
-      unawaited(_startDeviceMonitoring());
+      if (path != null) await _addProjectFromPath(path);
     } catch (error) {
       state = state.copyWith(errorMessage: _message(error));
-    } finally {
-      state = state.copyWith(loading: false);
     }
   }
 
-  /// 通过拖放添加项目
-  Future<void> addProjectByDragDrop(String path) async {
+  Future<void> addProjectByDragDrop(String path) => _addProjectFromPath(path);
+
+  Future<void> _addProjectFromPath(String path) async {
     try {
       // 检查是否已经是管理的项目
       final existing = state.managedProjects
@@ -942,7 +941,7 @@ class FvmController extends Notifier<FvmState> {
       state = state.copyWith(
         loading: true,
         errorMessage: null,
-        statusMessage: '正在读取拖放的项目信息…',
+        statusMessage: '正在读取项目信息…',
       );
 
       final service = ref.read(localProjectServiceProvider);
@@ -1009,6 +1008,7 @@ class FvmController extends Notifier<FvmState> {
         activeCommand: _activeLabels(path),
       );
       _publishStatusMenu();
+      _syncDeviceSource();
     }
   }
 
@@ -1025,6 +1025,9 @@ class FvmController extends Notifier<FvmState> {
           .where((item) => item.path == path)
           .firstOrNull;
       final bugly = (previous?.bugly ?? inspected.bugly).copyWith(
+        bundleId: inspected.isNativeAndroid
+            ? info.bundleId ?? ''
+            : previous?.bugly.bundleId ?? inspected.bugly.bundleId,
         version: info.version ?? '',
         buildNo: info.buildNo ?? '',
       );
@@ -1032,11 +1035,19 @@ class FvmController extends Notifier<FvmState> {
           ? inspected.copyWith(bugly: bugly)
           : inspected.copyWith(
               alias: previous.alias,
+              tags: previous.tags,
+              sortOrder: previous.sortOrder,
               bugly: bugly,
               pgyer: previous.pgyer,
               fir: previous.fir,
               selectedDeviceId: previous.selectedDeviceId,
-              selectedFlavors: previous.selectedFlavors,
+              nativeRunFlavor:
+                  inspected.androidFlavors.contains(previous.nativeRunFlavor)
+                  ? previous.nativeRunFlavor
+                  : null,
+              selectedFlavors: previous.selectedFlavors
+                  .where(inspected.androidFlavors.contains)
+                  .toList(),
               lastBuildMode: previous.lastBuildMode,
               lastBuildTarget: previous.lastBuildTarget,
               cleanBeforeBuild: previous.cleanBeforeBuild,
@@ -1059,6 +1070,7 @@ class FvmController extends Notifier<FvmState> {
         statusMessage: '项目信息已刷新',
       );
       _publishStatusMenu();
+      _syncDeviceSource();
     } catch (error) {
       state = state.copyWith(errorMessage: _message(error));
     } finally {
@@ -1073,7 +1085,8 @@ class FvmController extends Notifier<FvmState> {
     state = state.copyWith(
       managedProjects: projects,
       selectedManagedProjectPath: projects.firstOrNull?.path,
-      selectedAndroidFlavors: const [],
+      selectedDeviceId: projects.firstOrNull?.selectedDeviceId,
+      selectedAndroidFlavors: projects.firstOrNull?.selectedFlavors ?? const [],
       projectBuildTarget: projects.firstOrNull == null
           ? state.projectBuildTarget
           : projects.first.lastBuildTarget,
@@ -1085,6 +1098,7 @@ class FvmController extends Notifier<FvmState> {
       statusMessage: '项目记录已移除（本地文件未删除）',
     );
     _publishStatusMenu();
+    _syncDeviceSource();
   }
 
   Future<void> relocateManagedProject(FlutterProject missingProject) async {
@@ -1093,13 +1107,26 @@ class FvmController extends Notifier<FvmState> {
       final path = await service.chooseDirectory();
       if (path == null) return;
       final inspected = await service.inspectProject(path);
+      if (inspected.isNativeAndroid != missingProject.isNativeAndroid) {
+        throw Exception('新目录与原项目类型不一致，请选择相同类型的项目');
+      }
       final relocated = inspected.copyWith(
         alias: missingProject.alias,
-        bugly: missingProject.bugly,
+        tags: missingProject.tags,
+        sortOrder: missingProject.sortOrder,
+        bugly: inspected.isNativeAndroid
+            ? inspected.bugly
+            : missingProject.bugly,
         pgyer: missingProject.pgyer,
         fir: missingProject.fir,
         selectedDeviceId: missingProject.selectedDeviceId,
-        selectedFlavors: missingProject.selectedFlavors,
+        nativeRunFlavor:
+            inspected.androidFlavors.contains(missingProject.nativeRunFlavor)
+            ? missingProject.nativeRunFlavor
+            : null,
+        selectedFlavors: missingProject.selectedFlavors
+            .where(inspected.androidFlavors.contains)
+            .toList(),
         lastBuildMode: missingProject.lastBuildMode,
         lastBuildTarget: missingProject.lastBuildTarget,
         cleanBeforeBuild: missingProject.cleanBeforeBuild,
@@ -1114,6 +1141,7 @@ class FvmController extends Notifier<FvmState> {
       state = state.copyWith(
         managedProjects: projects,
         selectedManagedProjectPath: relocated.path,
+        selectedDeviceId: relocated.selectedDeviceId,
         selectedAndroidFlavors: relocated.selectedFlavors,
         projectBuildMode: relocated.lastBuildMode,
         projectBuildTarget: relocated.lastBuildTarget,
@@ -1122,6 +1150,7 @@ class FvmController extends Notifier<FvmState> {
         statusMessage: '项目已重新定位到 ${relocated.path}',
       );
       _publishStatusMenu();
+      _syncDeviceSource();
     } catch (error) {
       state = state.copyWith(errorMessage: _message(error));
     }
@@ -1134,6 +1163,16 @@ class FvmController extends Notifier<FvmState> {
     _updateSelectedProject(
       (project) => project.copyWith(selectedFlavors: selected),
     );
+  }
+
+  void selectAndroidRunFlavor(String flavor) {
+    final project = _selectedManagedProject;
+    if (project == null ||
+        !project.isNativeAndroid ||
+        !project.androidFlavors.contains(flavor)) {
+      return;
+    }
+    _updateSelectedProject((p) => p.copyWith(nativeRunFlavor: flavor));
   }
 
   void selectProjectBuildMode(ProjectBuildMode mode) {
@@ -1235,6 +1274,7 @@ class FvmController extends Notifier<FvmState> {
             project.path,
             version: version,
             buildNo: buildNo,
+            expectedAndroidModule: project.nativeAndroidModule,
           );
       final updated = project.copyWith(
         bugly: project.bugly.copyWith(
@@ -1247,9 +1287,10 @@ class FvmController extends Notifier<FvmState> {
           .upsert(state.managedProjects, updated);
       state = state.copyWith(
         managedProjects: projects,
-        statusMessage:
-            '版本已更新为 ${version.trim()}+${buildNo.trim()}'
-            '${androidSynchronized ? '，已同步 Android Gradle' : ''}',
+        statusMessage: project.isNativeAndroid
+            ? '已更新 Android 版本 ${version.trim()}（${buildNo.trim()}）'
+            : '版本已更新为 ${version.trim()}+${buildNo.trim()}'
+                  '${androidSynchronized ? '，已同步 Android Gradle' : ''}',
       );
     } catch (error) {
       state = state.copyWith(errorMessage: _message(error));
@@ -1274,8 +1315,17 @@ class FvmController extends Notifier<FvmState> {
     }
   }
 
-  Future<void> projectClean() =>
-      _runProjectCommand(const ['clean'], label: 'Flutter Clean');
+  Future<void> projectClean() {
+    final project = _selectedManagedProject;
+    if (project != null && project.isNativeAndroid) {
+      return _runProjectCommands(
+        [AndroidVariant.clean(project)],
+        label: 'Gradle Clean',
+        useGradle: true,
+      );
+    }
+    return _runProjectCommand(const ['clean'], label: 'Flutter Clean');
+  }
 
   Future<void> clearProjectBuildDirectory() async {
     final project = _selectedManagedProject;
@@ -1290,7 +1340,10 @@ class FvmController extends Notifier<FvmState> {
     try {
       final deleted = await ref
           .read(localProjectServiceProvider)
-          .clearBuildDirectory(project.path);
+          .clearBuildDirectory(
+            project.path,
+            expectedBuildDirectory: project.buildDirectory,
+          );
       state = state.copyWith(
         statusMessage: deleted ? '已清理项目 build 目录' : '项目中没有 build 目录',
       );
@@ -1351,16 +1404,40 @@ class FvmController extends Notifier<FvmState> {
     if (_activeCommandTasks.containsKey(taskId)) return Future.value();
     final mode =
         ref.read(projectRunModesProvider)[path] ?? ProjectRunMode.debug;
-    final arguments = <String>['run', '--${mode.name}'];
-    if (deviceId != null) arguments.addAll(['-d', deviceId]);
-    final flavors = state.selectedManagedProjectPath == path
-        ? state.selectedAndroidFlavors
-        : state.managedProjects
-                  .where((project) => project.path == path)
-                  .firstOrNull
-                  ?.selectedFlavors ??
-              const <String>[];
-    if (flavors.length == 1) arguments.addAll(['--flavor', flavors.single]);
+    final project = state.managedProjects
+        .where((p) => p.path == path)
+        .firstOrNull;
+    if (project == null) return Future.value();
+    AndroidVariant? variant;
+    final List<String> arguments;
+    if (project.isNativeAndroid) {
+      if (deviceId == null || deviceId.isEmpty) {
+        showError('请先选择 Android 设备');
+        return Future.value();
+      }
+      try {
+        variant = AndroidVariant.selected(
+          project,
+          [?project.runFlavor],
+          mode.name,
+          forRun: true,
+        ).single;
+        arguments = variant.task(project, ProjectBuildTarget.apk);
+      } catch (error) {
+        showError(error);
+        return Future.value();
+      }
+    } else {
+      final flavors = state.selectedManagedProjectPath == path
+          ? state.selectedAndroidFlavors
+          : project.selectedFlavors;
+      arguments = [
+        'run',
+        '--${mode.name}',
+        if (deviceId != null) ...['-d', deviceId],
+        if (flavors.length == 1) ...['--flavor', flavors.single],
+      ];
+    }
     final deviceName = state.devices
         .where((device) => device['id'] == deviceId)
         .firstOrNull?['name'];
@@ -1369,7 +1446,11 @@ class FvmController extends Notifier<FvmState> {
     _activeRunModes[taskId] = mode;
     return _runProjectCommands(
       [arguments],
-      label: '运行项目 · ${mode == ProjectRunMode.debug ? 'Debug' : 'Release'}',
+      label: variant == null
+          ? '运行项目 · ${mode == ProjectRunMode.debug ? 'Debug' : 'Release'}'
+          : '运行原生安卓 · ${variant.name}',
+      useGradle: project.isNativeAndroid,
+      runVariant: variant,
       taskKind: 'run',
       projectPath: path,
       runDeviceId: deviceId,
@@ -1392,7 +1473,16 @@ class FvmController extends Notifier<FvmState> {
     return path == null ? null : _runTaskId(path, state.selectedDeviceId);
   }
 
+  Future<void> stopSelectedRun() async {
+    final taskId = _selectedRunTaskId;
+    if (taskId != null) await stopProjectCommand(taskId);
+  }
+
+  bool _isAndroidProject(String? path) =>
+      state.managedProjects.any((p) => p.path == path && p.isNativeAndroid);
+
   bool get selectedRunSupportsHotActions =>
+      _selectedManagedProject?.isNativeAndroid != true &&
       _activeRunModes[_selectedRunTaskId] != ProjectRunMode.release;
 
   Future<void> hotReloadManagedProject() =>
@@ -1415,7 +1505,11 @@ class FvmController extends Notifier<FvmState> {
     _clearCommandLogFor(taskId);
     if (_activeCommandTasks.containsKey(taskId)) {
       _appendCommandLog(taskId, '\n[正在结束当前进程并重新运行]\n');
-      await ref.read(flutterCommandServiceProvider).stop(taskId);
+      if (_isAndroidProject(path)) {
+        await stopProjectCommand(taskId);
+      } else {
+        await ref.read(flutterCommandServiceProvider).stop(taskId);
+      }
       for (var attempt = 0; attempt < 50; attempt++) {
         if (!_activeCommandTasks.containsKey(taskId)) break;
         await Future<void>.delayed(const Duration(milliseconds: 100));
@@ -1441,6 +1535,10 @@ class FvmController extends Notifier<FvmState> {
     if (taskId == null ||
         !_activeCommandTasks.containsKey(taskId) ||
         _stoppingCommandTasks.contains(taskId)) {
+      return;
+    }
+    if (_isAndroidProject(_activeCommandTasks[taskId]?.projectPath)) {
+      showStatus('原生安卓项目请使用重新运行');
       return;
     }
     if (_activeRunModes[taskId] == ProjectRunMode.release) {
@@ -1469,6 +1567,34 @@ class FvmController extends Notifier<FvmState> {
   Future<void> buildManagedProject() {
     final project = _selectedManagedProject;
     if (project == null) return Future.value();
+    if (project.isNativeAndroid) {
+      try {
+        final variants = AndroidVariant.selected(
+          project,
+          state.selectedAndroidFlavors,
+          state.projectBuildMode.name,
+        );
+        final target = state.projectBuildTarget;
+        return _runProjectCommands(
+          [
+            if (state.cleanBeforeBuild) AndroidVariant.clean(project),
+            for (final variant in variants) variant.task(project, target),
+          ],
+          label: variants.length > 1
+              ? '批量构建 ${variants.length} 个渠道'
+              : '构建 ${target == ProjectBuildTarget.apk ? 'APK' : 'AAB'} · ${variants.single.name}',
+          taskKind: 'build',
+          useGradle: true,
+          buildFlavors: variants
+              .map((v) => v.flavor)
+              .where((v) => v.isNotEmpty)
+              .toList(),
+        );
+      } catch (error) {
+        showError(error);
+        return Future.value();
+      }
+    }
     final target = state.projectBuildTarget.name;
     final isAndroid =
         state.projectBuildTarget == ProjectBuildTarget.apk ||
@@ -1708,18 +1834,21 @@ class FvmController extends Notifier<FvmState> {
     bool rethrowErrors = false,
     String? runDeviceId,
     String? runDeviceName,
+    bool useGradle = false,
+    AndroidVariant? runVariant,
+    List<String>? buildFlavors,
   }) async {
     final path = projectPath ?? state.selectedManagedProjectPath;
     final project = state.managedProjects
         .where((item) => item.path == path)
         .firstOrNull;
-    if (!_ensureFlutterReady(label, project: project)) {
+    if (!useGradle && !_ensureFlutterReady(label, project: project)) {
       if (rethrowErrors) {
         throw StateError(state.errorMessage ?? 'Flutter 环境未就绪');
       }
       return;
     }
-    if (path == null || project?.pathExists != true) {
+    if (path == null || project == null || !project.pathExists) {
       if (rethrowErrors) throw StateError('项目不存在或未加入项目管理');
       return;
     }
@@ -1731,6 +1860,9 @@ class FvmController extends Notifier<FvmState> {
       return;
     }
     if (taskKind == 'build') _clearCommandLogFor(taskId);
+    final commandPrefix = useGradle
+        ? NativeAndroidService.wrapper
+        : 'fvm flutter';
     final buildSession = taskKind == 'build'
         ? BuildSession(
             id: 'build-${DateTime.now().microsecondsSinceEpoch}',
@@ -1738,25 +1870,18 @@ class FvmController extends Notifier<FvmState> {
             taskId: taskId,
             label: label,
             commands: commands
-                .map((arguments) => 'fvm flutter ${arguments.join(' ')}')
+                .map((arguments) => '$commandPrefix ${arguments.join(' ')}')
                 .toList(growable: false),
             target: state.projectBuildTarget.name,
             mode: state.projectBuildMode.name,
-            flavors: [...state.selectedAndroidFlavors],
+            flavors: buildFlavors ?? [...state.selectedAndroidFlavors],
             startedAt: DateTime.now(),
-            flutterVersion: project?.fvmVersion ?? state.globalVersion,
+            flutterVersion: useGradle
+                ? null
+                : project.fvmVersion ?? state.globalVersion,
             status: BuildSessionStatus.running,
           )
         : null;
-    if (buildSession != null) {
-      try {
-        await ref
-            .read(buildHistoryRepositoryProvider)
-            .startSession(buildSession);
-      } catch (error) {
-        _appendCommandLog(taskId, '\n[构建历史记录启动失败：${_message(error)}]\n');
-      }
-    }
     final previousConsoleTab = state.selectedConsoleTabId;
     final previousConsoleLog = state.commandLog;
     _startCommandTask(
@@ -1776,6 +1901,16 @@ class FvmController extends Notifier<FvmState> {
     var failed = false;
     int? lastExitCode;
     try {
+      // 先注册任务再异步写历史，避免快速连点时重复启动同一批渠道。
+      if (buildSession != null) {
+        try {
+          await ref
+              .read(buildHistoryRepositoryProvider)
+              .startSession(buildSession);
+        } catch (error) {
+          _appendCommandLog(taskId, '\n[构建历史记录启动失败：${_message(error)}]\n');
+        }
+      }
       if (beforeRun != null) await beforeRun();
       for (var index = 0; index < commands.length; index++) {
         if (_stoppingCommandTasks.contains(taskId)) {
@@ -1794,14 +1929,27 @@ class FvmController extends Notifier<FvmState> {
                   .buildArtifactNaming(path, commands[index])
             : null;
         final buildStartedAt = DateTime.now();
-        final code = await ref
-            .read(flutterCommandServiceProvider)
-            .run(
-              taskId: taskId,
-              projectPath: path,
-              arguments: commands[index],
-              onOutput: (output) => _appendCommandLog(taskId, output),
-            );
+        void writeOutput(String output) => _appendCommandLog(taskId, output);
+        final code = useGradle
+            ? await ref
+                  .read(nativeAndroidServiceProvider)
+                  .run(
+                    project: project,
+                    taskId: taskId,
+                    arguments: commands[index],
+                    runVariant: runVariant,
+                    deviceId: runDeviceId,
+                    stopped: () => _stoppingCommandTasks.contains(taskId),
+                    onOutput: writeOutput,
+                  )
+            : await ref
+                  .read(flutterCommandServiceProvider)
+                  .run(
+                    taskId: taskId,
+                    projectPath: path,
+                    arguments: commands[index],
+                    onOutput: writeOutput,
+                  );
         lastExitCode = code;
         if (_stoppingCommandTasks.contains(taskId)) {
           stoppedByUser = true;
@@ -1827,11 +1975,17 @@ class FvmController extends Notifier<FvmState> {
       if (stoppedByUser && rethrowErrors) throw StateError('$label 已停止');
       if (!stoppedByUser) {
         state = state.copyWith(statusMessage: '$label 完成');
-        if (buildSession != null && project != null) {
+        if (buildSession != null) {
           await _notifyBuildCompleted(project, buildSession.startedAt);
         }
       }
     } catch (error) {
+      if (useGradle && _stoppingCommandTasks.contains(taskId)) {
+        stoppedByUser = true;
+        state = state.copyWith(statusMessage: '$label 已停止');
+        return;
+      }
+      if (useGradle) _appendCommandLog(taskId, '\n[${_message(error)}]\n');
       failed = true;
       state = state.copyWith(errorMessage: _message(error));
       if (rethrowErrors) rethrow;
@@ -1866,7 +2020,7 @@ class FvmController extends Notifier<FvmState> {
       // Prefer the common parent of this batch's outputs; never use the
       // currently selected project, which may change during an async build.
       var directory = fresh.isEmpty
-          ? Directory('${project.path}${Platform.pathSeparator}build')
+          ? Directory(project.buildDirectory)
           : File(fresh.first.path).parent;
       for (final artifact in fresh.skip(1)) {
         final parent = File(artifact.path).parent.absolute.path;
@@ -1972,6 +2126,10 @@ class FvmController extends Notifier<FvmState> {
   }
 
   bool _ensureFlutterReady(String action, {FlutterProject? project}) {
+    if ((project ?? _selectedManagedProject)?.isNativeAndroid == true) {
+      showError('原生安卓项目不支持 $action');
+      return false;
+    }
     if (!_ensureFvmReady(action)) return false;
     if (state.installed.isEmpty) {
       state = state.copyWith(
@@ -2008,7 +2166,9 @@ class FvmController extends Notifier<FvmState> {
       state = state.copyWith(commandLog: _commandLogs.logFor(tabId));
     }
     final tail = _commandLogs.tailFor(tabId);
-    if (tab != null && tab.id.startsWith('run::')) {
+    if (tab != null &&
+        tab.id.startsWith('run::') &&
+        !_isAndroidProject(tab.projectPath)) {
       _updateRunDeviceName(tab, tail);
       _parseVmServiceUri(tab.id, tail);
     }
@@ -2073,7 +2233,10 @@ class FvmController extends Notifier<FvmState> {
       selectedConsoleTabId: tabId,
       commandLog: _commandLogs.logFor(tabId),
     );
-    if (projectChanged) _publishStatusMenu();
+    if (projectChanged) {
+      _publishStatusMenu();
+      _syncDeviceSource();
+    }
   }
 
   Future<void> closeConsoleTab(String tabId) async {
@@ -2146,9 +2309,7 @@ class FvmController extends Notifier<FvmState> {
           onlyTaskId: tab.id.startsWith('run::') ? tab.id : null,
         ),
         showQuickCommands: state.showConsoleQuickCommands,
-        consoleMode: tab.id.startsWith('run::')
-            ? 'run'
-            : _consoleModes[tab.projectPath] ?? 'run',
+        consoleMode: _consoleMode(tab),
         buildTarget: _projectBuildTarget(tab.projectPath),
       );
       _syncConsoleWindow(tabId);
@@ -2220,6 +2381,15 @@ class FvmController extends Notifier<FvmState> {
     tab.title,
   ].nonNulls.join(' · ');
 
+  String _consoleMode(ConsoleTabInfo tab) {
+    if (_isAndroidProject(tab.projectPath)) {
+      return tab.kind == 'build' ? 'androidBuild' : 'androidRun';
+    }
+    return tab.id.startsWith('run::')
+        ? 'run'
+        : _consoleModes[tab.projectPath] ?? 'run';
+  }
+
   List<Map<String, String>> _serializedTasks(
     String projectPath, {
     String? onlyTaskId,
@@ -2230,7 +2400,7 @@ class FvmController extends Notifier<FvmState> {
           'id': task.id,
           'label': task.label,
           'supportsHotActions':
-              '${_activeRunModes[task.id] != ProjectRunMode.release}',
+              '${!_isAndroidProject(projectPath) && _activeRunModes[task.id] != ProjectRunMode.release}',
         },
       )
       .toList(growable: false);
@@ -2262,9 +2432,7 @@ class FvmController extends Notifier<FvmState> {
           onlyTaskId: tab.id.startsWith('run::') ? tab.id : null,
         ),
         showQuickCommands: state.showConsoleQuickCommands,
-        consoleMode: tab.id.startsWith('run::')
-            ? 'run'
-            : _consoleModes[tab.projectPath] ?? 'run',
+        consoleMode: _consoleMode(tab),
         buildTarget: _projectBuildTarget(tab.projectPath),
       ),
     );
@@ -2312,6 +2480,7 @@ class FvmController extends Notifier<FvmState> {
         runTab == null
             ? rerunManagedProject()
             : _rerunOnDevice(projectPath, runTab.deviceId),
+      'stopRun' => stopSelectedRun(),
       'pubGet' => projectPubGet(),
       'clean' => projectClean(),
       'devtools' => openProjectDevTools(runTaskId: runTab?.id),
@@ -2821,18 +2990,21 @@ class FvmController extends Notifier<FvmState> {
         if (!['apk', 'ipa'].contains(file.split('.').last.toLowerCase())) {
           throw ArgumentError('分发上传仅支持 APK / IPA');
         }
-        if (tool == 'upload_pgyer') {
-          await uploadToPgyer(file);
-          if (state.pgyerUploadResult == null) {
-            throw StateError(state.errorMessage ?? '上传未完成');
-          }
-          return {'downloadUrl': state.pgyerUploadResult};
+        final pgyer = tool == 'upload_pgyer';
+        if ((pgyer ? pgyerUpload : firUpload) != null) {
+          throw StateError('该渠道已有上传任务');
         }
-        await uploadToFir(file);
-        if (state.firUploadResult == null) {
-          throw StateError(state.errorMessage ?? '上传未完成');
+        final upload = pgyer ? uploadToPgyer(file) : uploadToFir(file);
+        // Keep the original request even if the user cancels and retries.
+        final request = pgyer ? pgyerUpload : firUpload;
+        await upload;
+        if (request?._token.isCancelled == true) {
+          _mcpOperations.requestCancellation(tool, null);
+          return {};
         }
-        return {'downloadUrl': state.firUploadResult};
+        final url = pgyer ? state.pgyerUploadResult : state.firUploadResult;
+        if (url == null) throw StateError(state.errorMessage ?? '上传未完成');
+        return {'downloadUrl': url};
       case 'upload_bugly':
         final project = _selectedManagedProject!;
         final flavor = _mcpRequired(args, 'flavor');
@@ -2880,6 +3052,7 @@ class FvmController extends Notifier<FvmState> {
               );
         return {
           'filePath': info.filePath,
+          if (info.keystorePasswordOmitted) 'keystorePasswordOmitted': true,
           'alias': info.certificateAlias,
           'sha1': info.sha1,
           'sha256': info.sha256,
@@ -3107,6 +3280,12 @@ class FvmController extends Notifier<FvmState> {
 
   void _applyMcpBuildOptions(Map<String, dynamic> args) {
     final project = _selectedManagedProject!;
+    if (project.isNativeAndroid &&
+        (args['mode'] == 'profile' ||
+            args.containsKey('androidTargetPlatform') ||
+            args['useCustomCommands'] == true)) {
+      throw ArgumentError('原生安卓只支持 Gradle Debug/Release，目标架构由 Gradle 配置决定');
+    }
     if (args.containsKey('target')) {
       final supported = switch (args['target']) {
         'apk' || 'appbundle' => project.hasAndroid,
@@ -3251,6 +3430,9 @@ class FvmController extends Notifier<FvmState> {
         return _mcpSendRuntimeCommand(arguments, reload: false);
       case 'pub_get':
         await _selectMcpProject(arguments);
+        if (_selectedManagedProject?.isNativeAndroid == true) {
+          throw Exception('原生安卓项目不使用 Pub Get');
+        }
         unawaited(projectPubGet());
         return _mcpCommandStarted('pub_get');
       case 'clean':
@@ -3261,6 +3443,9 @@ class FvmController extends Notifier<FvmState> {
         return _handleExtendedMcp('build', arguments);
       case 'devtools':
         await _selectMcpProject(arguments);
+        if (_selectedManagedProject?.isNativeAndroid == true) {
+          throw Exception('原生安卓项目不使用 Flutter DevTools');
+        }
         unawaited(openProjectDevTools());
         return _mcpCommandStarted('devtools');
       case 'stop':
@@ -3314,6 +3499,9 @@ class FvmController extends Notifier<FvmState> {
   }) async {
     await _selectMcpProject(arguments);
     final projectPath = state.selectedManagedProjectPath!;
+    if (_isAndroidProject(projectPath)) {
+      throw Exception('原生安卓项目不支持热重载或热重启，请重新运行');
+    }
     final taskId = _activeRunTaskForProject(projectPath);
     if (taskId == null || _stoppingCommandTasks.contains(taskId)) {
       throw Exception('当前项目没有可执行热重载或热重启的 Flutter Run');
@@ -3352,7 +3540,9 @@ class FvmController extends Notifier<FvmState> {
       'projectPath': projectPath,
       'project': project == null ? null : _mcpProjectJson(project),
       'running': _hasActiveTasks(projectPath),
-      'flutterRunActive': runTaskId != null,
+      'flutterRunActive': runTaskId != null && project?.isNativeAndroid != true,
+      if (project?.isNativeAndroid == true)
+        'androidRunActive': runTaskId != null,
       'tasks': _serializedTasks(projectPath),
       'vmServiceUri': state.vmServiceUris?[runTaskId],
       'cursor': _mcpRuntimeCursor(projectPath),
@@ -3470,6 +3660,26 @@ class FvmController extends Notifier<FvmState> {
   void _applyMcpRunOptions(Map<String, dynamic> arguments) {
     final deviceId = (arguments['deviceId'] as String?)?.trim();
     final flavor = (arguments['flavor'] as String?)?.trim();
+    final project = _selectedManagedProject;
+    if (project != null && project.isNativeAndroid) {
+      final selected = deviceId?.isNotEmpty == true
+          ? deviceId
+          : state.selectedDeviceId;
+      if (selected == null || selected.isEmpty) {
+        throw ArgumentError('请先选择 Android 设备');
+      }
+      if (flavor != null && flavor.isNotEmpty) {
+        if (!project.androidFlavors.contains(flavor)) {
+          throw ArgumentError('项目不存在指定渠道');
+        }
+        selectAndroidRunFlavor(flavor);
+      } else if (project.androidFlavors.isNotEmpty &&
+          project.runFlavor == null) {
+        throw ArgumentError('请指定一个 Android 运行渠道');
+      }
+      state = state.copyWith(selectedDeviceId: selected);
+      return;
+    }
     state = state.copyWith(
       selectedDeviceId: deviceId?.isNotEmpty == true
           ? deviceId
@@ -3514,6 +3724,14 @@ class FvmController extends Notifier<FvmState> {
     'path': project.path,
     'pathExists': project.pathExists,
     'fvmVersion': project.fvmVersion,
+    'isNativeAndroid': project.isNativeAndroid,
+    if (project.isNativeAndroid)
+      'nativeAndroidModule': project.nativeAndroidModule,
+    if (project.isNativeAndroid) ...{
+      'androidFlavors': project.androidFlavors,
+      'runFlavor': project.runFlavor,
+      'selectedFlavors': project.selectedFlavors,
+    },
     'hasAndroid': project.hasAndroid,
     'hasIos': project.hasIos,
     'hasMacos': project.hasMacos,
@@ -3528,8 +3746,9 @@ class FvmController extends Notifier<FvmState> {
   void _parseVmServiceUri(String taskId, String output) {
     final match = _vmServiceUriPattern.allMatches(output).lastOrNull;
     final uri = match?.group(1)?.replaceAll(RegExp(r'[,\s]+$'), '');
-    if (uri == null || uri.isEmpty || state.vmServiceUris?[taskId] == uri)
+    if (uri == null || uri.isEmpty || state.vmServiceUris?[taskId] == uri) {
       return;
+    }
     final uris = Map<String, String>.of(state.vmServiceUris ?? {});
     uris[taskId] = uri;
     state = state.copyWith(vmServiceUris: uris);
@@ -3695,6 +3914,19 @@ class FvmController extends Notifier<FvmState> {
               (project) => <String, String>{
                 'projectPath': project.path,
                 'projectName': project.displayName,
+                if (project.isNativeAndroid) ...{
+                  'isNativeAndroid': 'true',
+                  'runActive': _activeCommandTasks
+                      .containsKey(
+                        _runTaskId(
+                          project.path,
+                          project.path == state.selectedManagedProjectPath
+                              ? state.selectedDeviceId
+                              : project.selectedDeviceId,
+                        ),
+                      )
+                      .toString(),
+                },
               },
             )
             .toList(growable: false),
@@ -3723,7 +3955,12 @@ class FvmController extends Notifier<FvmState> {
     try {
       await ref
           .read(flutterCommandServiceProvider)
-          .stop(taskId, gracefulFlutterRun: taskId.startsWith('run::'));
+          .stop(
+            taskId,
+            gracefulFlutterRun:
+                taskId.startsWith('run::') &&
+                !_isAndroidProject(_activeCommandTasks[taskId]?.projectPath),
+          );
     } catch (_) {
       if (firstStop) _stoppingCommandTasks.remove(taskId);
       rethrow;
@@ -4082,25 +4319,104 @@ class FvmController extends Notifier<FvmState> {
     await _startDeviceMonitoring();
   }
 
+  String? _androidDeviceProject;
+  Timer? _androidDeviceTimer;
+  void Function()? _unregisterDeviceTimer;
+  int _deviceGeneration = 0;
+
+  void _syncDeviceSource() {
+    final selected = _selectedManagedProject;
+    final desired = selected?.isNativeAndroid == true ? selected!.path : null;
+    if (desired != _androidDeviceProject || selected == null) {
+      unawaited(_startDeviceMonitoring());
+    }
+  }
+
+  Future<void> _monitorAndroidDevices(String path, int generation) async {
+    bool current() =>
+        ref.mounted &&
+        generation == _deviceGeneration &&
+        state.selectedManagedProjectPath == path;
+    var busy = false;
+    Future<void> refresh({bool initial = false}) async {
+      if (busy || !current()) return;
+      busy = true;
+      try {
+        final devices = await ref.read(apkInstallServiceProvider).listDevices();
+        if (!current()) return;
+        _applyDevices([
+          for (final device in devices)
+            if (device.available)
+              {
+                'id': device.id,
+                'name': device.displayName,
+                'platform': 'android',
+              },
+        ]);
+      } catch (error) {
+        if (current()) {
+          state = state.copyWith(
+            devices: const [],
+            devicesLoading: false,
+            errorMessage: initial ? _message(error) : state.errorMessage,
+          );
+        }
+      } finally {
+        busy = false;
+      }
+    }
+
+    await refresh(initial: true);
+    if (!current()) return;
+    final timer = Timer.periodic(
+      const Duration(seconds: 3),
+      (_) => unawaited(refresh()),
+    );
+    _androidDeviceTimer = timer;
+    _unregisterDeviceTimer = ref.onDispose(timer.cancel);
+  }
+
   Future<void> _startDeviceMonitoring() async {
+    if (!ref.mounted) return;
     final path = state.selectedManagedProjectPath;
-    if (path == null) return;
+    final generation = ++_deviceGeneration;
+    _androidDeviceTimer?.cancel();
+    _unregisterDeviceTimer?.call();
+    _unregisterDeviceTimer = null;
+    final previous = _androidDeviceProject;
+    _androidDeviceProject = _isAndroidProject(path) ? path : null;
+    if (previous != _androidDeviceProject) {
+      _devicesDiscovered = false;
+      state = state.copyWith(devices: const [], devicesLoading: path != null);
+    }
     final monitor = ref.read(flutterDeviceMonitorProvider);
+    if (path == null) {
+      state = state.copyWith(devices: const [], devicesLoading: false);
+      return monitor.stop();
+    }
+    if (_androidDeviceProject != null) {
+      await monitor.stop();
+      if (generation != _deviceGeneration || !ref.mounted) return;
+      return _monitorAndroidDevices(path, generation);
+    }
     if (!monitor.isRunning) {
       state = state.copyWith(devicesLoading: true);
     }
-    await ref
-        .read(flutterDeviceMonitorProvider)
-        .start(
-          projectPath: path,
-          onDevices: _applyDevices,
-          onError: (error) {
-            final fallbackPath = state.selectedManagedProjectPath;
-            if (fallbackPath != null) {
-              unawaited(_loadDevicesOnce(fallbackPath));
-            }
-          },
-        );
+    await monitor.start(
+      projectPath: path,
+      onDevices: (devices) {
+        if (ref.mounted && _androidDeviceProject == null) {
+          _applyDevices(devices);
+        }
+      },
+      onError: (error) {
+        if (!ref.mounted || _androidDeviceProject != null) return;
+        final fallbackPath = state.selectedManagedProjectPath;
+        if (fallbackPath != null) {
+          unawaited(_loadDevicesOnce(fallbackPath));
+        }
+      },
+    );
   }
 
   bool _loadingDevicesOnce = false;
@@ -4129,6 +4445,7 @@ class FvmController extends Notifier<FvmState> {
 
   String? _availableProjectDevice(FlutterProject project) {
     final id = project.selectedDeviceId;
+    if (project.isNativeAndroid != (_androidDeviceProject != null)) return id;
     // An empty list during startup is not yet a completed discovery.
     if (!_devicesDiscovered && state.devices.isEmpty) return id;
     return state.devices.any((device) => device['id'] == id) ? id : null;
@@ -4138,6 +4455,14 @@ class FvmController extends Notifier<FvmState> {
     _devicesDiscovered = true;
     final selected = state.selectedDeviceId;
     final available = devices.any((device) => device['id'] == selected);
+    if (!state.devicesLoading &&
+        (available || selected == null) &&
+        state.devices.length == devices.length &&
+        devices.asMap().entries.every(
+          (entry) => mapEquals(state.devices[entry.key], entry.value),
+        )) {
+      return;
+    }
     state = state.copyWith(
       devices: devices,
       devicesLoading: false,
@@ -4161,6 +4486,10 @@ class FvmController extends Notifier<FvmState> {
     String projectPath,
     String version,
   ) async {
+    if (_isAndroidProject(projectPath)) {
+      showError('原生安卓项目不使用 FVM');
+      return;
+    }
     if (!_ensureFvmReady('切换项目 Flutter 版本')) return;
     if (_hasActiveTasks(projectPath)) {
       state = state.copyWith(errorMessage: '项目存在正在运行的命令，请先结束后再切换 Flutter 版本。');
@@ -4404,22 +4733,25 @@ class FvmController extends Notifier<FvmState> {
     if (state.removingVersion != null || sdk.name == state.globalVersion) {
       return;
     }
+    final removingMessage = '正在删除 Flutter ${sdk.releaseVersion}…';
     state = state.copyWith(
       removingVersion: sdk.name,
       errorMessage: null,
-      statusMessage: '正在删除 Flutter ${sdk.releaseVersion}…',
+      statusMessage: removingMessage,
     );
     try {
       await ref.read(fvmServiceProvider).removeVersion(sdk.name);
       await refreshInstalled();
       _syncUpdateState();
-      state = state.copyWith(
-        statusMessage: 'Flutter ${sdk.releaseVersion} 已删除',
-      );
     } catch (error) {
       state = state.copyWith(errorMessage: _message(error));
     } finally {
-      state = state.copyWith(removingVersion: null);
+      state = state.copyWith(
+        removingVersion: null,
+        statusMessage: state.statusMessage == removingMessage
+            ? null
+            : state.statusMessage,
+      );
     }
   }
 
@@ -4677,6 +5009,16 @@ class FvmController extends Notifier<FvmState> {
 
   FlutterProject? get selectedManagedProject => _selectedManagedProject;
 
+  DistributionUpload? _pgyerUpload;
+  DistributionUpload? _firUpload;
+
+  // Requests can still be active at 0% (credentials) or 100% (server response).
+  DistributionUpload? get pgyerUpload => _pgyerUpload;
+  DistributionUpload? get firUpload => _firUpload;
+  bool get pgyerFileSent =>
+      state.pgyerUploadProgress >= PgyerService.fileSentProgress;
+  bool get firFileSent => state.firUploadProgress >= 1;
+
   String get _effectivePgyerApiKey {
     final project = _selectedManagedProject;
     if (project != null && project.pgyer.apiKey.isNotEmpty) {
@@ -4694,6 +5036,7 @@ class FvmController extends Notifier<FvmState> {
   }
 
   Future<void> uploadToPgyer(String filePath) async {
+    if (_pgyerUpload != null) return;
     final project = _selectedManagedProject;
     final apiKey = _effectivePgyerApiKey;
     if (apiKey.isEmpty) {
@@ -4703,10 +5046,14 @@ class FvmController extends Notifier<FvmState> {
       return;
     }
 
+    final upload = _pgyerUpload = DistributionUpload._(filePath);
+    final token = upload._token;
+    final unregister = ref.onDispose(token.cancel);
     state = state.copyWith(
       pgyerUploadProgress: 0,
       pgyerUploadPhase: '准备上传',
       pgyerUploadResult: null,
+      statusMessage: null,
       errorMessage: null,
     );
 
@@ -4722,13 +5069,16 @@ class FvmController extends Notifier<FvmState> {
                 ? project?.pgyer.installPassword
                 : null,
             updateDescription: project?.pgyer.updateDescription,
+            cancelToken: token,
             onProgress: (progress, phase) {
+              if (token.isCancelled || upload != _pgyerUpload) return;
               state = state.copyWith(
                 pgyerUploadProgress: progress,
                 pgyerUploadPhase: phase,
               );
             },
           );
+      if (token.isCancelled || upload != _pgyerUpload) return;
 
       final pgyerShortcut = Uri.tryParse(
         result.downloadUrl,
@@ -4751,12 +5101,33 @@ class FvmController extends Notifier<FvmState> {
         statusMessage: '蒲公英上传完成: ${result.buildName} ${result.buildVersion}',
       );
     } catch (error) {
+      if (token.isCancelled || upload != _pgyerUpload) return;
+      if (error is DioException && CancelToken.isCancel(error)) {
+        cancelPgyerUpload(upload);
+        return;
+      }
       state = state.copyWith(
         pgyerUploadProgress: 0,
         pgyerUploadPhase: '',
         errorMessage: '蒲公英上传失败: ${_message(error)}',
       );
+    } finally {
+      unregister();
+      if (upload == _pgyerUpload) _pgyerUpload = null;
+      upload._finished.complete();
     }
+  }
+
+  void cancelPgyerUpload(DistributionUpload upload) {
+    if (upload != _pgyerUpload) return;
+    _pgyerUpload = null;
+    upload._token.cancel();
+    state = state.copyWith(
+      pgyerUploadProgress: 0,
+      pgyerUploadPhase: '',
+      pgyerUploadResult: null,
+      statusMessage: pgyerFileSent ? '已停止等待蒲公英发布结果，请在平台确认是否已发布' : '已取消蒲公英上传',
+    );
   }
 
   void updatePgyerConfig(PgyerConfig config) {
@@ -4772,6 +5143,7 @@ class FvmController extends Notifier<FvmState> {
   }
 
   Future<void> uploadToFir(String filePath) async {
+    if (_firUpload != null) return;
     final project = _selectedManagedProject;
     final apiToken = _effectiveFirApiToken;
     if (apiToken.isEmpty) {
@@ -4792,10 +5164,14 @@ class FvmController extends Notifier<FvmState> {
       return;
     }
 
+    final upload = _firUpload = DistributionUpload._(filePath);
+    final token = upload._token;
+    final unregister = ref.onDispose(token.cancel);
     state = state.copyWith(
       firUploadProgress: 0,
       firUploadPhase: '准备上传',
       firUploadResult: null,
+      statusMessage: null,
       errorMessage: null,
     );
 
@@ -4814,13 +5190,16 @@ class FvmController extends Notifier<FvmState> {
                 ? project!.bugly.buildNo
                 : '1',
             changelog: project?.fir.changelog,
+            cancelToken: token,
             onProgress: (progress, phase) {
+              if (token.isCancelled || upload != _firUpload) return;
               state = state.copyWith(
                 firUploadProgress: progress,
                 firUploadPhase: phase,
               );
             },
           );
+      if (token.isCancelled || upload != _firUpload) return;
 
       final shortCode = Uri.tryParse(
         result.downloadUrl,
@@ -4840,12 +5219,35 @@ class FvmController extends Notifier<FvmState> {
         statusMessage: 'fir.im 上传完成: ${result.appName} ${result.version}',
       );
     } catch (error) {
+      if (token.isCancelled || upload != _firUpload) return;
+      if (error is DioException && CancelToken.isCancel(error)) {
+        cancelFirUpload(upload);
+        return;
+      }
       state = state.copyWith(
         firUploadProgress: 0,
         firUploadPhase: '',
         errorMessage: 'fir.im 上传失败: ${_message(error)}',
       );
+    } finally {
+      unregister();
+      if (upload == _firUpload) _firUpload = null;
+      upload._finished.complete();
     }
+  }
+
+  void cancelFirUpload(DistributionUpload upload) {
+    if (upload != _firUpload) return;
+    _firUpload = null;
+    upload._token.cancel();
+    state = state.copyWith(
+      firUploadProgress: 0,
+      firUploadPhase: '',
+      firUploadResult: null,
+      statusMessage: firFileSent
+          ? '已停止等待 fir.im 上传结果，请在平台确认是否已上传'
+          : '已取消 fir.im 上传',
+    );
   }
 
   void updateFirConfig(FirConfig config) {

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_manager/src/data/project_repository.dart';
@@ -154,6 +155,59 @@ void main() {
       expect(failed['status'], 'failed');
       expect(jsonEncode(failed), isNot(contains('secret-api-key')));
       expect(failed['error'], contains('redacted'));
+    },
+  );
+  test(
+    'cancelling a fir.im transfer from the app cancels the MCP operation',
+    () async {
+      final directory = await Directory.systemTemp.createTemp('mcp-fir-');
+      addTearDown(() => directory.delete(recursive: true));
+      final apk = await File('${directory.path}/app.apk').writeAsString('test');
+      controller.updateFirConfig(
+        const FirConfig(apiToken: 'test-token', bundleId: 'test.demo'),
+      );
+      final transferring = Completer<CancelToken>();
+      final dio = container.read(dioProvider);
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            if (options.uri.path == '/apps') {
+              handler.resolve(
+                Response(
+                  requestOptions: options,
+                  data: <String, dynamic>{
+                    'id': 'test',
+                    'short': 'demo',
+                    'cert': <String, dynamic>{
+                      'binary': <String, dynamic>{
+                        'upload_url': 'https://example.invalid/upload',
+                        'key': 'test',
+                        'token': 'test',
+                      },
+                    },
+                  },
+                ),
+              );
+              return;
+            }
+            final token = options.cancelToken!;
+            options.onSendProgress!(2, 4);
+            transferring.complete(token);
+            token.whenCancel.then((error) => handler.reject(error));
+          },
+        ),
+      );
+      final accepted = await call('upload_fir', {'filePath': apk.path});
+      final token = await transferring.future.timeout(
+        const Duration(seconds: 2),
+      );
+      expect(container.read(fvmControllerProvider).firUploadPhase, '上传中 50%');
+      controller.cancelFirUpload(controller.firUpload!);
+      expect(token.isCancelled, isTrue);
+      final job = await done(accepted['operationId'] as String);
+      expect(job['status'], 'cancelled');
+      expect(container.read(fvmControllerProvider).errorMessage, isNull);
+      expect(controller.selectedManagedProject!.fir.shortCode, isEmpty);
     },
   );
   test(

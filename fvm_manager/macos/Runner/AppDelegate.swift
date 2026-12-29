@@ -387,27 +387,40 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
       return submenu
     }
     for project in managedProjects {
+      let nativeAndroid = project["isNativeAndroid"] == "true"
+      let name = project["projectName"] ?? "未知项目"
       let projectItem = NSMenuItem(
-        title: project["projectName"] ?? "未知项目",
+        title: nativeAndroid ? "\(name) · 原生安卓" : name,
         action: nil,
         keyEquivalent: ""
       )
       projectItem.submenu = projectCommandsSubmenu(
-        projectPath: project["projectPath"] ?? ""
+        projectPath: project["projectPath"] ?? "",
+        nativeAndroid: nativeAndroid,
+        runActive: project["runActive"] == "true"
       )
       submenu.addItem(projectItem)
     }
     return submenu
   }
 
-  private func projectCommandsSubmenu(projectPath: String) -> NSMenu {
+  private func projectCommandsSubmenu(
+    projectPath: String, nativeAndroid: Bool, runActive: Bool
+  ) -> NSMenu {
     let submenu = NSMenu()
-    let commands = [
-      (title: "运行", action: "run"),
-      (title: "热更新", action: "hotReload"),
-      (title: "热重载", action: "hotRestart"),
-      (title: "DevTools", action: "devtools"),
-    ]
+    let commands: [(title: String, action: String)]
+    if nativeAndroid {
+      commands = runActive
+        ? [("重新运行", "rerun"), ("停止运行", "stopRun")]
+        : [("运行应用", "run")]
+    } else {
+      commands = [
+        ("运行", "run"),
+        ("热更新", "hotReload"),
+        ("热重载", "hotRestart"),
+        ("DevTools", "devtools"),
+      ]
+    }
     for command in commands {
       let item = NSMenuItem(
         title: command.title,

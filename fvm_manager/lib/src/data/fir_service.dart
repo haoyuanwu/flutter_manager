@@ -93,7 +93,9 @@ class FirService {
       data: binaryFormData,
       cancelToken: cancelToken,
       onSendProgress: (sent, total) {
-        if (total > 0) {
+        if (total > 0 && sent >= total) {
+          onProgress?.call(1.0, '等待服务器响应');
+        } else if (total > 0) {
           final progress = sent / total;
           onProgress?.call(
             0.2 + progress * 0.8,

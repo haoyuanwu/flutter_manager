@@ -156,9 +156,9 @@ class _ApkSigningPageState extends ConsumerState<_ApkSigningPage> {
                 const SizedBox(height: 12),
                 _buildPathPicker(
                   buttonKey: const ValueKey('apk-signing-select-jks'),
-                  label: 'JKS / Keystore 文件',
+                  label: '密钥库文件',
                   path: _config.jksPath,
-                  placeholder: '尚未选择密钥库',
+                  placeholder: '支持 .jks、.keystore 和无扩展名文件',
                   icon: Icons.key_outlined,
                   actionLabel: _config.jksPath.isEmpty ? '选择文件' : '更换文件',
                   onPressed: _pickJksFile,
@@ -991,10 +991,9 @@ class _ApkSigningPageState extends ConsumerState<_ApkSigningPage> {
   Future<void> _pickJksFile() async {
     final service = ref.read(apkSigningServiceProvider);
     final path = await service.pickJksFile();
-    if (path != null) {
-      setState(() => _config = _config.copyWith(jksPath: path));
-      await _saveConfig();
-    }
+    if (!mounted || path == null) return;
+    setState(() => _config = _config.copyWith(jksPath: path));
+    await _saveConfig();
   }
 
   Future<void> _pickOutputDirectory() async {
@@ -1090,7 +1089,7 @@ class _ApkSigningPageState extends ConsumerState<_ApkSigningPage> {
     if (_config.jksPath.isEmpty) {
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(const SnackBar(content: Text('请先选择 JKS 密钥库文件')));
+      ).showSnackBar(const SnackBar(content: Text('请先选择密钥库文件')));
       return;
     }
     if (_passwordController.text.isEmpty) {

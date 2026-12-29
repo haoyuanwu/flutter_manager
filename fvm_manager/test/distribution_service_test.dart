@@ -1,9 +1,78 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:dio/dio.dart';
 import 'package:flutter_manager/src/data/distribution_service.dart';
+import 'package:flutter_manager/src/data/pgyer_service.dart';
+import 'package:flutter_manager/src/domain/project_models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test(
+    'stopping Pgyer during the poll delay does not request build info',
+    () async {
+      final directory = await Directory.systemTemp.createTemp('pgyer-wait-');
+      addTearDown(() => directory.delete(recursive: true));
+      final apk = await File(
+        '${directory.path}/demo.apk',
+      ).writeAsString('test');
+      final token = CancelToken();
+      final requests = <String>[];
+      final dio = Dio()
+        ..interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (options, handler) {
+              expect(options.cancelToken, same(token));
+              requests.add(options.uri.path);
+              if (options.path.endsWith('/getCOSToken')) {
+                handler.resolve(
+                  Response(
+                    requestOptions: options,
+                    data: <String, dynamic>{
+                      'data': <String, dynamic>{
+                        'endpoint': 'https://example.invalid/upload',
+                        'params': <String, dynamic>{'key': 'test'},
+                        'key': 'test',
+                      },
+                    },
+                  ),
+                );
+                return;
+              }
+              options.onSendProgress?.call(4, 4);
+              handler.resolve(
+                Response<void>(requestOptions: options, statusCode: 200),
+              );
+            },
+          ),
+        );
+      addTearDown(dio.close);
+      final phases = <String>[];
+      final upload = PgyerService(dio).uploadApp(
+        apiKey: 'test',
+        filePath: apk.path,
+        installType: PgyerInstallType.public,
+        cancelToken: token,
+        onProgress: (progress, phase) {
+          phases.add(phase);
+          if (phase == '等待发布完成') scheduleMicrotask(token.cancel);
+        },
+      );
+      await expectLater(
+        upload.timeout(const Duration(seconds: 2)),
+        throwsA(
+          isA<DioException>().having(
+            (e) => e.type,
+            'type',
+            DioExceptionType.cancel,
+          ),
+        ),
+      );
+      expect(phases, containsAllInOrder(['等待服务器响应', '等待发布完成']));
+      expect(requests, ['/apiv2/app/getCOSToken', '/upload']);
+    },
+  );
+
   test(
     'scans distributable build files and ignores intermediate archives',
     () async {
@@ -82,9 +151,127 @@ void main() {
         final artifacts = await service.scanArtifacts(project.path);
         expect(artifacts, hasLength(1));
         expect(artifacts.single.path, flutter.path);
+        expect(artifacts.single.copies.single.path, gradle.path);
         expect(await gradle.exists(), isTrue);
       },
     );
+
+    test('deletes only confirmed files including matching copies', () async {
+      final original = await file('app/outputs/flutter-apk/app-release.apk', [
+        1,
+      ]);
+      final gradle = await file('app/outputs/apk/release/app-release.apk', [1]);
+      final published = await file('outputs/release/apk/v1.apk', [1]);
+      final other = await file('outputs/release/apk/v2.apk', [2]);
+      final bundle = await file('app/outputs/bundle/release/app.aab', [1]);
+      final cache = await file('cache/assets.zip', [1]);
+      final rows = await service.scanArtifacts(project.path);
+      final item = rows.singleWhere((row) => row.path == published.path);
+      expect(
+        item.copies.map((e) => e.path),
+        unorderedEquals([original.path, gradle.path]),
+      );
+      final later = await file('outputs/release/apk/v3.apk', [1]);
+      final result = await service.deleteArtifacts(project.path, [
+        item,
+        ...item.copies,
+        item,
+      ]);
+      expect(result.deleted, 3);
+      expect(result.failures, isEmpty);
+      for (final removed in [original, gradle, published]) {
+        expect(await removed.exists(), isFalse);
+      }
+      for (final kept in [other, bundle, cache, later]) {
+        expect(await kept.exists(), isTrue);
+      }
+    });
+
+    test('skips replaced and missing files and continues cleaning', () async {
+      final changed = await file('old.dmg', [1]);
+      final missing = await file('gone.zip', [2]);
+      final valid = await file('ios/ipa/app.ipa', [3]);
+      final items = await service.scanArtifacts(project.path);
+      await missing.delete();
+      await changed.writeAsBytes([2]);
+      await changed.setLastModified(DateTime(2020));
+      final result = await service.deleteArtifacts(project.path, items);
+      expect(result.deleted, 1);
+      expect(
+        result.failures.keys,
+        unorderedEquals([changed.path, missing.path]),
+      );
+      expect(await changed.readAsBytes(), [2]);
+      expect(await valid.exists(), isFalse);
+    });
+
+    test('rejects external files, traversal and intermediate files', () async {
+      final external = await File(
+        '${project.path}/outside.dmg',
+      ).writeAsBytes([1]);
+      final cache = await file('cache/assets.zip', [2]);
+      final other = await file('other.dmg', [3]);
+      final separator = Platform.pathSeparator;
+      DistributionArtifact asArtifact(
+        File file,
+        DistributionArtifactType type,
+      ) {
+        final stat = file.statSync();
+        return DistributionArtifact(
+          path: file.path,
+          name: file.uri.pathSegments.last,
+          type: type,
+          size: stat.size,
+          modified: stat.modified,
+          changed: stat.changed,
+        );
+      }
+
+      final result = await service.deleteArtifacts(project.path, [
+        asArtifact(external, DistributionArtifactType.dmg),
+        asArtifact(
+          File(
+            '${project.path}${separator}build$separator..${separator}outside.dmg',
+          ),
+          DistributionArtifactType.dmg,
+        ),
+        asArtifact(cache, DistributionArtifactType.zip),
+      ]);
+      expect(result.deleted, 0);
+      expect(result.failures, hasLength(3));
+      final wrongProject = await service.deleteArtifacts(
+        '${project.path}${separator}other',
+        await service.scanArtifacts(project.path),
+      );
+      expect(wrongProject.deleted, 0);
+      expect(wrongProject.failures.keys, [other.path]);
+      expect(await external.exists(), isTrue);
+      expect(await cache.exists(), isTrue);
+      expect(await other.exists(), isTrue);
+    });
+
+    test('does not follow linked build or output directories', () async {
+      final target = await file('outputs/release/apk/app.apk', [1]);
+      final items = await service.scanArtifacts(project.path);
+      final output = target.parent;
+      final original = await output.rename('${output.path}-moved');
+      await Link(output.path).create(original.path);
+      final nested = await service.deleteArtifacts(project.path, items);
+      expect(nested.deleted, 0);
+      expect(nested.failures.values.single, contains('链接'));
+      expect(await target.exists(), isTrue);
+
+      final build = Directory('${project.path}/build');
+      final moved = await build.rename('${project.path}/moved');
+      await Link(build.path).create(moved.path);
+      final root = await service.deleteArtifacts(project.path, items);
+      expect(root.deleted, 0);
+      expect(root.failures.values.single, contains('链接'));
+      expect(
+        await File('${moved.path}/outputs/release/apk-moved/app.apk').exists(),
+        isTrue,
+      );
+    }, skip: Platform.isWindows);
 
     test(
       'does not merge packages with equal names and sizes but different bytes',

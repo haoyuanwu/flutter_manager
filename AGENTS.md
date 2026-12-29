@@ -53,6 +53,26 @@ python3 scripts/release.py 1.2.12+18 --note "新增功能说明" --note "优化�
 
 - `fvm_manager/lib/src/domain/models.dart` 中的 `FvmSdkSelection` 按 FVM 目录名定位全局 SDK。`globalFlutterVersion` 用于展示实际版本，Flutter 版本列表用 `installedByRelease` 匹配。切换、删除仍传 `InstalledSdk.name`，打开目录使用 `InstalledSdk.directory`。
 
+## 原生安卓项目复用入口
+
+- 添加项目和拖放共用 `LocalProjectService.inspectProject`。`fvm_manager/lib/src/data/android_gradle_project.dart` 中的 `AndroidGradleProject` 和 `AndroidGradleScript` 只读识别 Groovy 或 Kotlin DSL 的应用模块、版本和 `productFlavors`。版本编辑只替换 `defaultConfig` 中能唯一定位的字面量。
+- Kotlin DSL 在 `productFlavors` 中用 `val channels = mapOf(...)` 和 `for ((key, value) in channels)` 调用 `create(key)` 时，`AndroidGradleScript._mapLoopFlavors` 按声明顺序读取字面量键，沿用创建块的 `dimension`。已添加的项目通过「刷新项目信息」重新读取渠道，无需运行 Gradle。
+- `FlutterProject.nativeAndroidModule` 为 `null` 时沿用 Flutter 流程，空字符串表示根工程，嵌套模块用冒号分隔。`buildRoot` 和 `buildDirectory` 用于定位产物监听与清理目录。`nativeRunFlavor` 保存单选运行渠道，`selectedFlavors` 保存多选构建渠道。修改模型后在 `fvm_manager` 下运行 `dart run build_runner build` 同步 Freezed 代码。
+- 原生安卓的运行与打包渠道相互独立。打包复用 Flutter 的多选标签，按勾选顺序依次构建。已配置渠道时，界面和 `AndroidVariant.selected` 都要求至少选一个，避免空选触发全部渠道。未配置渠道的项目仍执行普通 Gradle 任务。
+- 用 `native_android_service.dart` 的 `AndroidVariant` 组装模块任务，`NativeAndroidService` 通过项目自带的 Gradle Wrapper 执行。运行时复用 `ApkInstallService` 查找 ADB 和在线设备，按匹配变体的 `output-metadata.json` 识别 APK 与包名，按进程过滤 Logcat。控制台输出和停止复用 `FlutterCommandService.runExternal` 与 `ProcessRunner`。
+- 原生安卓安装成功后，在所选设备的当前用户下用 `cmd package resolve-activity --brief` 查询目标安装包的 MAIN/LAUNCHER 入口。`NativeAndroidService._launcherComponent` 只接受属于该包的唯一组件，通过 `am start -W -n` 显式启动。保留真实类名或别名，不能用安装包名猜测 Activity 的命名空间。
+
+## 产物中心复用入口
+
+- `fvm_manager/lib/src/data/distribution_service.dart` 的 `DistributionService.scanArtifacts` 使用已有的 `crypto` 按文件类型、大小和 SHA-256 合并相同构建产物。`DistributionArtifact.copies` 保存折叠的副本，单项删除把确认框列出的文件交给 `deleteArtifacts`。手动添加的外部文件只从列表移除。
+- 清理整个项目的 `build` 目录（含缓存）复用 `FvmController.clearProjectBuildDirectory` 和 `LocalProjectService.clearBuildDirectory`。产物中心完成操作后重新绑定 `BuildDirectoryWatcher`，刷新列表和构建历史。文件清单和目录路径使用 `presentation/confirm_dialog.dart` 的 `confirmDeletion` 展示。
+- 蒲公英和 fir.im 共用 `distribution_page.dart` 的 `_UploadProgress` 和 `confirmDeletion`。在 `FvmController` 中为每次上传创建独立的 `DistributionUpload`，用 Dio 的 `CancelToken` 中断该渠道的请求。确认框绑定原任务，任务结束时关闭。文件发出后只停止等待平台结果，不能撤回已收到的安装包。
+
+## 签名凭据复用入口
+
+- APK 签名和应用签名共用 `fvm_manager/lib/src/data/apk_signing_service.dart` 的 `ApkSigningService.pickJksFile()`。使用 `file_selector` 选择密钥库时不限制扩展名，文件内容由 `apksigner` 或 `keytool` 读取。APK 选择器仍限定 `.apk`。
+- `SigningInfoService.extractFromJks` 通过 `ProcessRunner.run(closeStdin: true)` 读取密钥库。未填密码时仅预览公开证书并显示未校验提示，填写密码后通过 `-storepass:env` 传给子进程。错误信息同时检查标准输出和标准错误。
+
 ## 发布提审复用入口
 
 - `fvm_manager/lib/src/data/store_review_service.dart` 管理提审记录、共享描述和文件校验。渠道接口集中在 `store_review_channels.dart`，复用 Dio、crypto、encrypt 与 archive。

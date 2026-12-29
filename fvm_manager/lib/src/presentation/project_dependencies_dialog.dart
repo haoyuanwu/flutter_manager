@@ -58,7 +58,7 @@ class _ProjectDependenciesDialogState
     final projects = ref
         .read(fvmControllerProvider)
         .managedProjects
-        .where((project) => project.pathExists)
+        .where((project) => project.pathExists && !project.isNativeAndroid)
         .toList();
     _projectPath =
         projects.any((project) => project.path == widget.initialProjectPath)
@@ -326,7 +326,7 @@ class _ProjectDependenciesDialogState
   Widget build(BuildContext context) {
     final projects = ref
         .watch(fvmControllerProvider.select((state) => state.managedProjects))
-        .where((project) => project.pathExists)
+        .where((project) => project.pathExists && !project.isNativeAndroid)
         .toList();
     final valid = _additions.every(
       (item) => ProjectDependency.validateConstraint(item.constraint) == null,

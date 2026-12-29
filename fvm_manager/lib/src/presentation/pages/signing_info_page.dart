@@ -16,27 +16,25 @@ class _SigningInfoPageState extends ConsumerState<_SigningInfoPage> {
   String? _error;
   final _jksPathController = TextEditingController();
   final _passwordController = TextEditingController();
+  final _passwordFocus = FocusNode();
 
   @override
   void dispose() {
     _jksPathController.dispose();
     _passwordController.dispose();
+    _passwordFocus.dispose();
     super.dispose();
   }
 
   Future<void> _selectJksFile() async {
     try {
-      final result = await openFile(
-        acceptedTypeGroups: [
-          XTypeGroup(label: 'JKS 文件', extensions: ['jks', 'keystore']),
-        ],
-      );
+      final path = await ref.read(apkSigningServiceProvider).pickJksFile();
+      if (!mounted || path == null) return;
 
-      if (result == null) return;
-
-      _jksPathController.text = result.path;
-      await _extractFromJks(result.path);
+      _jksPathController.text = path;
+      await _extractFromJks(path);
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _error = '选择文件失败: $e';
       });
@@ -61,6 +59,11 @@ class _SigningInfoPageState extends ConsumerState<_SigningInfoPage> {
     }
   }
 
+  void _retryKeystore() {
+    if (_loading || _jksPathController.text.isEmpty) return;
+    _extractFromJks(_jksPathController.text);
+  }
+
   Future<void> _extractFromJks(String jksPath) async {
     setState(() {
       _loading = true;
@@ -76,11 +79,24 @@ class _SigningInfoPageState extends ConsumerState<_SigningInfoPage> {
             ? _passwordController.text
             : null,
       );
+      if (!mounted) return;
       setState(() {
         _signingInfo = info;
         _loading = false;
       });
+    } on KeystoreReadException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.message;
+        _loading = false;
+      });
+      if (e.promptForPassword) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && !_loading) _passwordFocus.requestFocus();
+        });
+      }
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _error = '提取签名信息失败: $e';
         _loading = false;
@@ -131,7 +147,7 @@ class _SigningInfoPageState extends ConsumerState<_SigningInfoPage> {
         children: [
           WorkbenchPageHeader(
             title: '应用签名',
-            subtitle: '查看 APK 或 JKS 文件的签名证书信息，包括 SHA1、SHA256、MD5 等。',
+            subtitle: '查看 APK 或密钥库的签名证书信息，包括 SHA1、SHA256、MD5 等。',
             actions: [
               IconButton(
                 key: const ValueKey('signing-info-settings'),
@@ -178,7 +194,7 @@ class _SigningInfoPageState extends ConsumerState<_SigningInfoPage> {
                     const Icon(Icons.error_outline, color: AppColors.error),
                     const SizedBox(width: AppSpacing.md),
                     Expanded(
-                      child: Text(
+                      child: SelectableText(
                         _error!,
                         style: AppTextStyles.bodyMedium.copyWith(
                           color: AppPalette.of(context).messageErrorText,
@@ -214,24 +230,27 @@ class _SigningInfoPageState extends ConsumerState<_SigningInfoPage> {
         ),
         const SizedBox(height: 8),
         Text(
-          '读取 JKS / Keystore 的证书信息；可先填写密码，再选择文件。',
+          '支持无扩展名文件。密码留空时仅预览公开证书。',
           style: Theme.of(context).textTheme.bodySmall,
         ),
         const SizedBox(height: 16),
         TextField(
           controller: _passwordController,
+          focusNode: _passwordFocus,
           enabled: !_loading,
           decoration: AppInputDecorations.defaultInput(
-            labelText: 'Keystore 密码（可选）',
-            hintText: '默认为 changeit',
+            labelText: '密钥库密码（可选）',
+            hintText: '输入密码后按回车重新读取',
             prefixIcon: const Icon(Icons.lock_outline),
+            suffixIcon: _jksPathController.text.isEmpty
+                ? null
+                : TextButton(
+                    onPressed: _loading ? null : _retryKeystore,
+                    child: const Text('重新读取'),
+                  ),
           ),
           obscureText: true,
-          onSubmitted: (_) {
-            if (!_loading && _jksPathController.text.isNotEmpty) {
-              _extractFromJks(_jksPathController.text);
-            }
-          },
+          onSubmitted: (_) => _retryKeystore(),
         ),
         const SizedBox(height: 12),
         OutlinedButton.icon(
@@ -239,7 +258,7 @@ class _SigningInfoPageState extends ConsumerState<_SigningInfoPage> {
           style: _sourceButtonStyle,
           onPressed: _loading ? null : _selectJksFile,
           icon: const Icon(Icons.folder_open_outlined, size: 18),
-          label: const Text('选择 JKS / Keystore'),
+          label: const Text('选择密钥库文件'),
         ),
         if (_jksPathController.text.isNotEmpty) ...[
           const SizedBox(height: 8),
@@ -347,13 +366,27 @@ class _SigningInfoPageState extends ConsumerState<_SigningInfoPage> {
           children: [
             Row(
               children: [
-                const Icon(Icons.verified, color: AppColors.success, size: 28),
+                if (info.keystorePasswordOmitted)
+                  Icon(
+                    Icons.info_outline,
+                    color: Theme.of(context).colorScheme.primary,
+                    size: 28,
+                  )
+                else
+                  const Icon(
+                    Icons.verified,
+                    color: AppColors.success,
+                    size: 28,
+                  ),
                 const SizedBox(width: AppSpacing.md),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('签名信息', style: AppTextStyles.h3),
+                      Text(
+                        info.keystorePasswordOmitted ? '公开证书预览' : '签名信息',
+                        style: AppTextStyles.h3,
+                      ),
                       const SizedBox(height: AppSpacing.xs),
                       Text(
                         info.fileName,
@@ -370,6 +403,13 @@ class _SigningInfoPageState extends ConsumerState<_SigningInfoPage> {
                 ),
               ],
             ),
+            if (info.keystorePasswordOmitted) ...[
+              const SizedBox(height: AppSpacing.sm),
+              Text(
+                '未校验密钥库完整性。填写密码后点击「重新读取」即可校验。',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
             const Divider(height: AppSpacing.xl * 2),
 
             // 证书信息列表
@@ -510,6 +550,9 @@ class _SigningInfoPageState extends ConsumerState<_SigningInfoPage> {
 
   void _copyAllInfo(SigningInfo info) {
     final buffer = StringBuffer();
+    if (info.keystorePasswordOmitted) {
+      buffer.writeln('公开证书预览，未校验密钥库完整性');
+    }
     buffer.writeln('文件名: ${info.fileName}');
     buffer.writeln('路径: ${info.filePath}');
     if (info.certificateAlias != null) {

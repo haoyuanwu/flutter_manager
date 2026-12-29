@@ -19,6 +19,7 @@ class _Runner extends ProcessRunner {
     Map<String, String>? environment,
     bool includeParentEnvironment = true,
     bool runInShell = false,
+    bool closeStdin = false,
     Duration? timeout,
   }) async {
     if (arguments.first == 'sign') {

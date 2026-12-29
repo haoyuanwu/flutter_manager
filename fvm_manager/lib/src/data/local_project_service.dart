@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:yaml/yaml.dart';
 
 import '../domain/project_models.dart';
+import 'android_gradle_project.dart';
 import 'external_opener.dart';
 
 class InnoCompilerNotFoundException implements Exception {
@@ -51,16 +52,22 @@ class LocalProjectService {
   }
 
   Future<void> validate(String path) async {
-    final separator = Platform.pathSeparator;
-    if (!await File('$path${separator}pubspec.yaml').exists()) {
-      throw Exception('所选目录不是 Flutter 项目：未找到 pubspec.yaml');
+    if (!await File('$path/pubspec.yaml').exists() &&
+        await AndroidGradleProject.find(path) == null) {
+      throw Exception('请选择 Flutter 项目或包含 Android 应用模块的 Gradle 工程根目录');
     }
   }
 
   Future<FlutterProject> inspectProject(String path) async {
-    await validate(path);
     final separator = Platform.pathSeparator;
     final pubspecFile = File('$path${separator}pubspec.yaml');
+    if (!await pubspecFile.exists()) {
+      final native = await AndroidGradleProject.find(path);
+      if (native == null) {
+        throw Exception('请选择 Flutter 项目或包含 Android 应用模块的 Gradle 工程根目录');
+      }
+      return native.toProject();
+    }
     final pubspec = loadYaml(await pubspecFile.readAsString()) as YamlMap;
     final dependencies = pubspec['dependencies'];
     if (dependencies is! YamlMap || !dependencies.containsKey('flutter')) {
@@ -81,7 +88,7 @@ class LocalProjectService {
     }
 
     final android = Directory('$path${separator}android');
-    final androidConfig = await _readAndroidConfig(path);
+    final androidConfig = await AndroidGradleScript.read('$path/android/app');
     final pubspecVersion = pubspec['version']?.toString() ?? '';
     final versionParts = pubspecVersion.split('+');
     return FlutterProject(
@@ -94,19 +101,24 @@ class LocalProjectService {
       hasIos: await Directory('$path${separator}ios').exists(),
       hasWindows: await Directory('$path${separator}windows').exists(),
       hasMacos: await Directory('$path${separator}macos').exists(),
-      androidFlavors: androidConfig.flavors,
-      androidBuildTypes: androidConfig.buildTypes,
+      androidFlavors: androidConfig?.flavors ?? const [],
+      androidBuildTypes: androidConfig?.buildTypes.isNotEmpty == true
+          ? androidConfig!.buildTypes
+          : const ['debug', 'release'],
       bugly: BuglyUploadConfig(
-        bundleId: androidConfig.applicationId ?? '',
-        version: androidConfig.versionName ?? versionParts.first,
+        bundleId: androidConfig?.applicationId ?? '',
+        version: androidConfig?.versionName ?? versionParts.first,
         buildNo:
-            androidConfig.versionCode ??
+            androidConfig?.versionCode ??
             (versionParts.length > 1 ? versionParts[1] : ''),
       ),
     );
   }
 
   Future<void> openApkOutput(String projectPath) async {
+    if (await AndroidGradleProject.find(projectPath) != null) {
+      return openBuildOutput(projectPath, 'apk');
+    }
     final separator = Platform.pathSeparator;
     var output = Directory(
       '$projectPath${separator}build${separator}app${separator}outputs'
@@ -130,11 +142,19 @@ class LocalProjectService {
     );
   }
 
-  Future<bool> clearBuildDirectory(String projectPath) async {
-    await validate(projectPath);
+  Future<bool> clearBuildDirectory(
+    String projectPath, {
+    String? expectedBuildDirectory,
+  }) async {
+    final native = await AndroidGradleProject.find(projectPath);
+    if (native == null) await validate(projectPath);
     final buildDirectory = Directory(
-      '$projectPath${Platform.pathSeparator}build',
+      '${native?.modulePath ?? projectPath}${Platform.pathSeparator}build',
     );
+    if (expectedBuildDirectory != null &&
+        buildDirectory.path != expectedBuildDirectory) {
+      throw Exception('构建目录已变化，请刷新项目信息后重新确认');
+    }
     if (!await buildDirectory.exists()) return false;
     await buildDirectory.delete(recursive: true);
     return true;
@@ -150,6 +170,9 @@ class LocalProjectService {
   }
 
   Future<void> openAndroidModuleInAndroidStudio(String projectPath) async {
+    if (await AndroidGradleProject.find(projectPath) != null) {
+      return _openAndroidStudio(projectPath);
+    }
     final androidDirectory = Directory(
       '$projectPath${Platform.pathSeparator}android',
     );
@@ -305,6 +328,16 @@ class LocalProjectService {
     switch (target) {
       case 'apk':
       case 'appbundle':
+        final native = await AndroidGradleProject.find(projectPath);
+        if (native != null) {
+          outputPath = [
+            native.modulePath,
+            'build',
+            'outputs',
+            target == 'apk' ? 'apk' : 'bundle',
+          ].join(separator);
+          break;
+        }
         outputPath =
             '$projectPath${separator}build${separator}app${separator}outputs'
             '$separator${target == 'apk' ? 'flutter-apk' : 'bundle'}';
@@ -742,6 +775,14 @@ Filename: "{app}\\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChan
   Future<({String? bundleId, String? version, String? buildNo})>
   readProjectInfo(String path) async {
     final separator = Platform.pathSeparator;
+    final native = await AndroidGradleProject.find(path);
+    if (native != null) {
+      return (
+        bundleId: native.script.applicationId,
+        version: native.script.versionName,
+        buildNo: native.script.versionCode,
+      );
+    }
 
     // 1. 从 pubspec.yaml 读取 version + buildNo
     String? version;
@@ -766,17 +807,31 @@ Filename: "{app}\\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChan
     return (bundleId: bundleId, version: version, buildNo: buildNo);
   }
 
-  Future<String?> readAndroidApplicationId(String path) async =>
-      (await _readAndroidConfig(path)).applicationId;
+  Future<String?> readAndroidApplicationId(String path) async {
+    final native = await AndroidGradleProject.find(path);
+    final script =
+        native?.script ?? await AndroidGradleScript.read('$path/android/app');
+    return script?.applicationId;
+  }
 
-  /// 更新 Flutter 项目的打包版本，并同步 Android 中写死的版本字面量。
+  /// Flutter 项目更新 pubspec 和 Android 字面量，原生安卓仅更新应用模块。
   Future<bool> updateProjectVersion(
     String path, {
     required String version,
     required String buildNo,
+    String? expectedAndroidModule,
   }) async {
     final normalizedVersion = version.trim();
     final normalizedBuildNo = buildNo.trim();
+    final native = await AndroidGradleProject.find(path);
+    if (expectedAndroidModule != null &&
+        native?.module != expectedAndroidModule) {
+      throw Exception('Android 应用模块已变化，请先刷新项目信息');
+    }
+    if (native != null) {
+      await native.script.updateVersion(normalizedVersion, normalizedBuildNo);
+      return true;
+    }
     if (!RegExp(
       r'^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$',
     ).hasMatch(normalizedVersion)) {
@@ -874,96 +929,5 @@ Filename: "{app}\\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChan
     } on Object {
       throw Exception('项目的 $name 格式无效');
     }
-  }
-
-  Future<
-    ({
-      List<String> flavors,
-      List<String> buildTypes,
-      String? applicationId,
-      String? versionName,
-      String? versionCode,
-    })
-  >
-  _readAndroidConfig(String path) async {
-    final separator = Platform.pathSeparator;
-    final candidates = [
-      '$path${separator}android${separator}app${separator}build.gradle',
-      '$path${separator}android${separator}app${separator}build.gradle.kts',
-    ];
-    for (final candidate in candidates) {
-      final file = File(candidate);
-      if (!await file.exists()) continue;
-      final source = await file.readAsString();
-      final flavors = _parseGradleNames(source, 'productFlavors');
-      final buildTypes = _parseGradleNames(source, 'buildTypes');
-      return (
-        flavors: flavors,
-        buildTypes: buildTypes.isEmpty
-            ? const ['debug', 'release']
-            : buildTypes,
-        applicationId: _parseGradleString(source, 'applicationId'),
-        versionName: _parseGradleString(source, 'versionName'),
-        versionCode: _parseGradleNumber(source, 'versionCode'),
-      );
-    }
-    return (
-      flavors: const <String>[],
-      buildTypes: const ['debug', 'release'],
-      applicationId: null,
-      versionName: null,
-      versionCode: null,
-    );
-  }
-
-  String? _parseGradleString(String source, String key) {
-    for (final line in source.split('\n')) {
-      final m = RegExp(
-        '''$key\\s*(?:=\\s*)?["']([^"']+)["']''',
-      ).firstMatch(line);
-      if (m != null) return m.group(1);
-    }
-    return null;
-  }
-
-  String? _parseGradleNumber(String source, String key) {
-    for (final line in source.split('\n')) {
-      final m = RegExp('$key\\s*(?:=\\s*)?(\\d+)').firstMatch(line);
-      if (m != null) return m.group(1);
-    }
-    return null;
-  }
-
-  List<String> _parseGradleNames(String source, String sectionName) {
-    final section = RegExp('$sectionName\\s*\\{').firstMatch(source);
-    if (section == null) return const [];
-    final openBrace = source.indexOf('{', section.start);
-    var depth = 1;
-    var cursor = openBrace + 1;
-    while (cursor < source.length && depth > 0) {
-      if (source[cursor] == '{') depth++;
-      if (source[cursor] == '}') depth--;
-      cursor++;
-    }
-    if (depth != 0) return const [];
-    final body = source.substring(openBrace + 1, cursor - 1);
-    final names = <String>{};
-    var lineDepth = 0;
-    for (final rawLine in body.split('\n')) {
-      final line = rawLine.trim();
-      if (lineDepth == 0) {
-        final created = RegExp(
-          r'''(?:create|maybeCreate|getByName)\s*\(\s*["']([^"']+)''',
-        ).firstMatch(line);
-        final block = RegExp(r'^([A-Za-z_][\w-]*)\s*\{').firstMatch(line);
-        final name = created?.group(1) ?? block?.group(1);
-        if (name != null && name != 'all' && name != 'configureEach') {
-          names.add(name);
-        }
-      }
-      lineDepth += '{'.allMatches(line).length;
-      lineDepth -= '}'.allMatches(line).length;
-    }
-    return names.toList();
   }
 }

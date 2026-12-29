@@ -159,6 +159,11 @@ class _HomePageState extends ConsumerState<HomePage> {
       if (_promptedMissingFvm ||
           next.loading ||
           next.fvmInstalled ||
+          next.managedProjects.any(
+            (project) =>
+                project.path == next.selectedManagedProjectPath &&
+                project.isNativeAndroid,
+          ) ||
           previous?.loading != true) {
         return;
       }

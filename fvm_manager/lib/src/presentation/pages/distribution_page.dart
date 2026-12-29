@@ -13,7 +13,8 @@ class _DistributionPage extends ConsumerStatefulWidget {
 }
 
 class _DistributionPageState extends ConsumerState<_DistributionPage> {
-  List<DistributionArtifact> _artifacts = const [];
+  List<DistributionArtifact> _projectArtifacts = const [];
+  final _localArtifacts = <String, DistributionArtifact>{};
   String? _selectedArtifactPath;
   String? _scannedProjectPath;
   String? _platformFilter;
@@ -24,7 +25,34 @@ class _DistributionPageState extends ConsumerState<_DistributionPage> {
   bool _historyLoading = false;
   bool _loading = false;
   bool _packaging = false;
+  bool _deleting = false;
+  int _scanRevision = 0;
   late final BuildDirectoryWatcher _watcher;
+
+  List<DistributionArtifact> get _artifacts => _localArtifacts.isEmpty
+      ? _projectArtifacts
+      : [..._localArtifacts.values, ..._projectArtifacts];
+
+  bool _isLocal(DistributionArtifact item) =>
+      _localArtifacts.containsKey(item.path);
+
+  bool get _busy =>
+      _deleting ||
+      _packaging ||
+      ref.read(fvmControllerProvider).loading ||
+      ref.read(fvmControllerProvider.notifier).selectedTaskActive('build');
+
+  bool get _canDelete {
+    final state = ref.read(fvmControllerProvider);
+    final controller = ref.read(fvmControllerProvider.notifier);
+    return !_busy &&
+        !_loading &&
+        _scannedProjectPath == state.selectedManagedProjectPath &&
+        !controller.selectedTaskActive('workflow') &&
+        !controller.selectedTaskActive('operation') &&
+        controller.pgyerUpload == null &&
+        controller.firUpload == null;
+  }
 
   DistributionArtifact? get _selectedArtifact => _artifacts
       .where((artifact) => artifact.path == _selectedArtifactPath)
@@ -85,50 +113,50 @@ class _DistributionPageState extends ConsumerState<_DistributionPage> {
     super.dispose();
   }
 
-  Future<void> _scan() async {
-    if (!mounted) return;
+  Future<void> _scan({bool silent = false}) async {
+    if (!mounted || (silent && (_loading || _deleting))) return;
     final projectPath = widget.state.selectedManagedProjectPath;
-    if (projectPath == null) {
+    final revision = ++_scanRevision;
+    if (!silent) {
       setState(() {
-        _artifacts = const [];
+        _loading = projectPath != null;
+        if (_scannedProjectPath == projectPath) return;
+        _scannedProjectPath = projectPath;
+        _projectArtifacts = const [];
+        _localArtifacts.clear();
         _selectedArtifactPath = null;
-        _scannedProjectPath = null;
-        _platformFilter = null;
-        _typeFilter = null;
-      });
-      return;
-    }
-    setState(() {
-      final projectChanged = _scannedProjectPath != projectPath;
-      _loading = true;
-      _scannedProjectPath = projectPath;
-      if (projectChanged) {
         _platformFilter = null;
         _typeFilter = null;
         _sort = _ArtifactSort.newest;
         _searchController.clear();
-      }
-    });
+      });
+    }
+    if (projectPath == null) return;
     try {
       final artifacts = await ref
           .read(distributionServiceProvider)
           .scanArtifacts(projectPath);
-      if (!mounted || widget.state.selectedManagedProjectPath != projectPath) {
+      if (!mounted ||
+          revision != _scanRevision ||
+          widget.state.selectedManagedProjectPath != projectPath) {
         return;
       }
       setState(() {
-        _artifacts = artifacts;
-        _selectedArtifactPath =
-            artifacts
-                .where((item) => item.path == _selectedArtifactPath)
-                .firstOrNull
-                ?.path ??
-            artifacts.firstOrNull?.path;
+        _projectArtifacts = artifacts;
+        for (final artifact in artifacts) {
+          _localArtifacts.remove(artifact.path);
+          for (final copy in artifact.copies) {
+            _localArtifacts.remove(copy.path);
+          }
+        }
+        _reconcileSelection();
       });
     } catch (error) {
-      ref.read(fvmControllerProvider.notifier).showError(error);
+      if (mounted && !silent && revision == _scanRevision) {
+        ref.read(fvmControllerProvider.notifier).showError(error);
+      }
     } finally {
-      if (mounted && _scannedProjectPath == projectPath) {
+      if (mounted && !silent && revision == _scanRevision) {
         setState(() => _loading = false);
       }
     }
@@ -141,7 +169,7 @@ class _DistributionPageState extends ConsumerState<_DistributionPage> {
       final history = await ref.read(buildHistoryRepositoryProvider).load();
       if (mounted) setState(() => _history = history);
     } catch (error) {
-      ref.read(fvmControllerProvider.notifier).showError(error);
+      if (mounted) ref.read(fvmControllerProvider.notifier).showError(error);
     } finally {
       if (mounted) setState(() => _historyLoading = false);
     }
@@ -152,39 +180,30 @@ class _DistributionPageState extends ConsumerState<_DistributionPage> {
   }
 
   void _startWatching() {
+    if (!mounted) return;
     final projectPath = widget.state.selectedManagedProjectPath;
     if (projectPath == null) {
       _watcher.stop();
       return;
     }
-    _watcher.watch(projectPath, _silentScan);
+    final project = ref
+        .read(fvmControllerProvider.notifier)
+        .selectedManagedProject;
+    _watcher.watch(
+      project?.buildRoot ?? projectPath,
+      () => _scan(silent: true),
+    );
   }
 
-  /// Silent re-scan triggered by the build directory watcher. Does not flash
-  /// the full-screen loading indicator — only updates the artifact list.
-  Future<void> _silentScan() async {
-    if (!mounted) return;
-    final projectPath = widget.state.selectedManagedProjectPath;
-    if (projectPath == null) return;
-    try {
-      final artifacts = await ref
-          .read(distributionServiceProvider)
-          .scanArtifacts(projectPath);
-      if (!mounted || widget.state.selectedManagedProjectPath != projectPath) {
-        return;
-      }
-      setState(() {
-        _artifacts = artifacts;
-        _selectedArtifactPath =
-            artifacts
-                .where((item) => item.path == _selectedArtifactPath)
-                .firstOrNull
-                ?.path ??
-            artifacts.firstOrNull?.path;
-      });
-    } catch (_) {
-      // Silent refresh — ignore transient errors.
+  void _reconcileSelection() {
+    final items = _artifacts;
+    if (!items.any((item) => item.platformLabel == _platformFilter)) {
+      _platformFilter = null;
     }
+    if (!items.any((item) => item.type == _typeFilter)) {
+      _typeFilter = null;
+    }
+    _selectFirstVisibleArtifact();
   }
 
   void _setPlatformFilter(String? platform) {
@@ -240,17 +259,143 @@ class _DistributionPageState extends ConsumerState<_DistributionPage> {
           .chooseArtifact();
       if (artifact == null || !mounted) return;
       setState(() {
-        _artifacts = [
-          artifact,
-          ..._artifacts.where((item) => item.path != artifact.path),
-        ];
-        _selectedArtifactPath = artifact.path;
+        final existing = _projectArtifacts
+            .where(
+              (item) =>
+                  item.path == artifact.path ||
+                  item.copies.any((copy) => copy.path == artifact.path),
+            )
+            .firstOrNull;
+        if (existing == null) _localArtifacts[artifact.path] = artifact;
+        _selectedArtifactPath = existing?.path ?? artifact.path;
+        if (!_filteredArtifacts.any(
+          (item) => item.path == _selectedArtifactPath,
+        )) {
+          _platformFilter = null;
+          _typeFilter = null;
+          _searchController.clear();
+        }
       });
       ref
           .read(fvmControllerProvider.notifier)
           .showStatus('已选择安装包：${artifact.name}');
     } catch (error) {
-      ref.read(fvmControllerProvider.notifier).showError(error);
+      if (mounted) ref.read(fvmControllerProvider.notifier).showError(error);
+    }
+  }
+
+  Future<void> _removeLocalArtifact(DistributionArtifact artifact) async {
+    final confirmed = await confirmDeletion(
+      context,
+      title: '从列表移除产物？',
+      message: '仅从产物中心移除，不会删除本地文件。',
+      details: artifact.path,
+      confirmLabel: '确认移除',
+    );
+    if (!confirmed || !mounted || _localArtifacts[artifact.path] != artifact) {
+      return;
+    }
+    setState(() {
+      _localArtifacts.remove(artifact.path);
+      _reconcileSelection();
+    });
+    ref
+        .read(fvmControllerProvider.notifier)
+        .showStatus('已从列表移除 ${artifact.name}');
+  }
+
+  Future<void> _deleteArtifact(DistributionArtifact artifact) async {
+    if (!_canDelete) return;
+    if (_isLocal(artifact)) {
+      return _removeLocalArtifact(artifact);
+    }
+    final projectPath = widget.state.selectedManagedProjectPath;
+    if (projectPath == null) return;
+    final files = [artifact, ...artifact.copies];
+    final size = files.fold<int>(0, (sum, file) => sum + file.size);
+    final confirmed = await confirmDeletion(
+      context,
+      title: '确认删除产物？',
+      message: artifact.copies.isEmpty
+          ? '将永久删除以下文件（${_formatArtifactSize(size)}），此操作无法撤销。'
+          : '将永久删除此产物和 ${artifact.copies.length} 份相同副本，'
+                '共 ${files.length} 个文件（${_formatArtifactSize(size)}）。此操作无法撤销。',
+      details: files.map((file) => file.path).join('\n\n'),
+    );
+    if (!confirmed || !mounted) return;
+    await _runDeletion(projectPath, (controller) async {
+      final result = await ref
+          .read(distributionServiceProvider)
+          .deleteArtifacts(projectPath, files);
+      if (!mounted) return;
+      if (result.failures.isEmpty) {
+        controller.showStatus('已删除 ${result.deleted} 个产物文件');
+      } else {
+        final failure = result.failures.entries.first;
+        final name = files.firstWhere((file) => file.path == failure.key).name;
+        controller.showError(
+          '已删除 ${result.deleted} 个文件，${result.failures.length} 个未删除。'
+          '$name：${failure.value}',
+        );
+      }
+    });
+  }
+
+  Future<void> _clearBuild(FlutterProject project) async {
+    final buildPath = project.buildDirectory;
+    final confirmed = await confirmDeletion(
+      context,
+      title: '确认清理产物？',
+      message:
+          '将永久删除「${project.displayName}」的整个 build 目录，包括所有构建产物和缓存。'
+          '清理范围不受当前搜索或筛选条件影响，此操作无法撤销。',
+      details: buildPath,
+      confirmLabel: '确认清理',
+    );
+    if (!confirmed || !mounted) return;
+    await _runDeletion(project.path, (controller) async {
+      if (controller.selectedManagedProject?.buildDirectory != buildPath) {
+        throw Exception('构建目录已变化，请重新确认清理');
+      }
+      await controller.clearProjectBuildDirectory();
+      if (!mounted ||
+          _scannedProjectPath != project.path ||
+          ref.read(fvmControllerProvider).errorMessage != null) {
+        return;
+      }
+      _localArtifacts.removeWhere(
+        (path, _) => path.startsWith('$buildPath${Platform.pathSeparator}'),
+      );
+      _searchController.clear();
+    });
+  }
+
+  Future<void> _runDeletion(
+    String projectPath,
+    Future<void> Function(FvmController controller) action,
+  ) async {
+    final controller = ref.read(fvmControllerProvider.notifier);
+    if (!_canDelete || controller.selectedManagedProject?.path != projectPath) {
+      controller.showError('项目或任务状态已变化，请重新确认删除范围');
+      return;
+    }
+    // The build directory itself can disappear. Reattach to the project
+    // root after cleanup so the next build is discovered automatically.
+    _watcher.stop();
+    setState(() {
+      _deleting = true;
+      _scanRevision++;
+    });
+    try {
+      await action(controller);
+    } catch (error) {
+      if (mounted) controller.showError(error);
+    } finally {
+      if (mounted && widget.state.selectedManagedProjectPath == projectPath) {
+        _startWatching();
+        await _refresh();
+      }
+      if (mounted) setState(() => _deleting = false);
     }
   }
 
@@ -283,10 +428,10 @@ class _DistributionPageState extends ConsumerState<_DistributionPage> {
         .firstOrNull;
     final canPackageMacos = Platform.isMacOS && project?.hasMacos == true;
     final canPackageWindows = Platform.isWindows && project?.hasWindows == true;
-    final busy =
-        _packaging ||
-        state.loading ||
-        ref.read(fvmControllerProvider.notifier).selectedTaskActive('build');
+    final busy = _busy;
+    final visible = _filteredArtifacts;
+    final selected = _deleting ? null : _selectedArtifact;
+    final canDelete = _canDelete;
     return Padding(
       padding: const EdgeInsets.all(24),
       child: Column(
@@ -295,7 +440,7 @@ class _DistributionPageState extends ConsumerState<_DistributionPage> {
           WorkbenchPageHeader(
             title: '构建产物中心',
             accentColor: Theme.of(context).colorScheme.tertiary,
-            subtitle: '集中查看、筛选和分发项目的最终安装包。',
+            subtitle: '集中查看、筛选、分发和清理项目的最终安装包。',
             breakpoint: 760,
             actions: [
               MenuAnchor(
@@ -352,13 +497,15 @@ class _DistributionPageState extends ConsumerState<_DistributionPage> {
                 ),
               ),
               OutlinedButton.icon(
-                onPressed: _loading ? null : _chooseArtifact,
+                onPressed: _loading || _deleting ? null : _chooseArtifact,
                 icon: const Icon(Icons.file_open_outlined),
                 label: const Text('添加本地产物'),
               ),
               IconButton.filledTonal(
                 tooltip: '重新扫描构建产物',
-                onPressed: _loading || _historyLoading ? null : _refresh,
+                onPressed: _loading || _historyLoading || _deleting
+                    ? null
+                    : _refresh,
                 icon: const Icon(Icons.refresh),
               ),
             ],
@@ -368,16 +515,16 @@ class _DistributionPageState extends ConsumerState<_DistributionPage> {
             projects: projects.toList(growable: false),
             selectedProjectPath: state.selectedManagedProjectPath,
             artifacts: _artifacts,
-            visibleCount: _filteredArtifacts.length,
+            visibleCount: visible.length,
             loading: _loading,
             searchController: _searchController,
             platform: _platformFilter,
             type: _typeFilter,
             sort: _sort,
-            onProjectChanged: _packaging
+            onProjectChanged: _packaging || _deleting
                 ? null
                 : (path) {
-                    if (path == null || _packaging) return;
+                    if (path == null || _packaging || _deleting) return;
                     unawaited(
                       ref
                           .read(fvmControllerProvider.notifier)
@@ -395,35 +542,40 @@ class _DistributionPageState extends ConsumerState<_DistributionPage> {
               builder: (context, constraints) {
                 final isNarrow = constraints.maxWidth < 900;
                 final artifacts = _ArtifactsPanel(
-                  artifacts: _filteredArtifacts,
+                  artifacts: visible,
                   selectedPath: _selectedArtifactPath,
-                  loading: _loading,
+                  loading: _loading || _deleting,
                   hasProject: state.selectedManagedProjectPath != null,
-                  filteredEmpty:
-                      _artifacts.isNotEmpty && _filteredArtifacts.isEmpty,
+                  filteredEmpty: _artifacts.isNotEmpty && visible.isEmpty,
                   onSelected: (path) =>
                       setState(() => _selectedArtifactPath = path),
                   onReveal: (path) => unawaited(_revealArtifact(path)),
+                  isLocal: _isLocal,
+                  onDelete: canDelete ? _deleteArtifact : null,
+                  onClear: canDelete && project != null
+                      ? () => _clearBuild(project)
+                      : null,
                   compact: isNarrow,
                 );
                 final platforms = _DistributionPlatforms(
-                  artifact: _selectedArtifact,
+                  artifact: selected,
                   compact: isNarrow,
                   embedded: true,
                 );
                 final details = _SelectedArtifactCard(
-                  artifact: _selectedArtifact,
+                  artifact: selected,
                   onSignApk:
-                      _selectedArtifact?.type == DistributionArtifactType.apk &&
+                      selected != null &&
+                          selected.type == DistributionArtifactType.apk &&
                           widget.onSignApk != null
-                      ? () => widget.onSignApk!(_selectedArtifact!)
+                      ? () => widget.onSignApk!(selected)
                       : null,
-                  onCopyPath: _selectedArtifact == null
+                  onCopyPath: selected == null
                       ? null
-                      : () => _copyArtifactPath(_selectedArtifact!),
-                  onReveal: _selectedArtifact == null
+                      : () => _copyArtifactPath(selected),
+                  onReveal: selected == null
                       ? null
-                      : () => _revealArtifact(_selectedArtifact!.path),
+                      : () => _revealArtifact(selected.path),
                   embedded: true,
                 );
                 final inspector = _ArtifactInspector(
@@ -449,7 +601,7 @@ class _DistributionPageState extends ConsumerState<_DistributionPage> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         SizedBox(
-                          height: _filteredArtifacts.isEmpty ? 120 : 220,
+                          height: visible.isEmpty ? 120 : 220,
                           child: artifacts,
                         ),
                         const SizedBox(height: 12),
@@ -546,7 +698,9 @@ class _ArtifactToolbar extends StatelessWidget {
                     (project) => DropdownMenuItem(
                       value: project.path,
                       child: Text(
-                        project.displayName,
+                        project.isNativeAndroid
+                            ? '${project.displayName} · 原生安卓'
+                            : project.displayName,
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
@@ -1178,6 +1332,9 @@ class _ArtifactsPanel extends StatelessWidget {
     required this.filteredEmpty,
     required this.onSelected,
     required this.onReveal,
+    required this.isLocal,
+    required this.onDelete,
+    required this.onClear,
     this.compact = false,
   });
 
@@ -1188,6 +1345,9 @@ class _ArtifactsPanel extends StatelessWidget {
   final bool filteredEmpty;
   final ValueChanged<String> onSelected;
   final ValueChanged<String> onReveal;
+  final bool Function(DistributionArtifact) isLocal;
+  final ValueChanged<DistributionArtifact>? onDelete;
+  final VoidCallback? onClear;
   final bool compact;
 
   @override
@@ -1198,9 +1358,9 @@ class _ArtifactsPanel extends StatelessWidget {
         Padding(
           padding: EdgeInsets.fromLTRB(
             18,
-            compact ? 12 : 16,
-            18,
-            compact ? 8 : 12,
+            compact ? 4 : 8,
+            10,
+            compact ? 4 : 8,
           ),
           child: Row(
             children: [
@@ -1221,6 +1381,16 @@ class _ArtifactsPanel extends StatelessWidget {
                   ),
                 ),
               ],
+              const Spacer(),
+              Tooltip(
+                message: '清理当前项目整个 build 目录，包括所有产物和缓存',
+                child: TextButton.icon(
+                  key: const ValueKey('distribution-clear-build'),
+                  onPressed: onClear,
+                  icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+                  label: const Text('清理产物'),
+                ),
+              ),
             ],
           ),
         ),
@@ -1248,6 +1418,37 @@ class _ArtifactsPanel extends StatelessWidget {
                   itemBuilder: (context, index) {
                     final artifact = artifacts[index];
                     final selected = selectedPath == artifact.path;
+                    final local = isLocal(artifact);
+                    final actions = Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (selected)
+                          Icon(
+                            Icons.check_circle,
+                            color: Theme.of(context).colorScheme.primary,
+                            size: compact ? 18 : 20,
+                          ),
+                        IconButton(
+                          tooltip: '在文件管理器中显示',
+                          onPressed: () => onReveal(artifact.path),
+                          icon: Icon(
+                            Icons.folder_open,
+                            size: compact ? 17 : 19,
+                          ),
+                        ),
+                        IconButton(
+                          key: ValueKey('artifact-delete-${artifact.path}'),
+                          tooltip: local ? '从列表移除' : '删除产物',
+                          onPressed: onDelete == null
+                              ? null
+                              : () => onDelete!(artifact),
+                          icon: Icon(
+                            local ? Icons.close : Icons.delete_outline,
+                            size: compact ? 17 : 19,
+                          ),
+                        ),
+                      ],
+                    );
                     if (compact) {
                       return ListTile(
                         dense: true,
@@ -1269,28 +1470,7 @@ class _ArtifactsPanel extends StatelessWidget {
                           '${artifact.platformLabel} · ${_formatArtifactSize(artifact.size)}',
                           style: const TextStyle(fontSize: 11),
                         ),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (selected)
-                              Icon(
-                                Icons.check_circle,
-                                color: Theme.of(context).colorScheme.primary,
-                                size: 18,
-                              ),
-                            IconButton(
-                              tooltip: '在文件管理器中显示',
-                              onPressed: () => onReveal(artifact.path),
-                              icon: const Icon(Icons.folder_open, size: 17),
-                              iconSize: 17,
-                              padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(
-                                minWidth: 32,
-                                minHeight: 32,
-                              ),
-                            ),
-                          ],
-                        ),
+                        trailing: actions,
                         onTap: () => onSelected(artifact.path),
                         contentPadding: const EdgeInsets.symmetric(
                           horizontal: 12,
@@ -1314,22 +1494,7 @@ class _ArtifactsPanel extends StatelessWidget {
                         '${_formatArtifactSize(artifact.size)} · '
                         '${_formatArtifactTime(artifact.modified)}',
                       ),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (selected)
-                            Icon(
-                              Icons.check_circle,
-                              color: Theme.of(context).colorScheme.primary,
-                              size: 20,
-                            ),
-                          IconButton(
-                            tooltip: '在文件管理器中显示',
-                            onPressed: () => onReveal(artifact.path),
-                            icon: const Icon(Icons.folder_open, size: 19),
-                          ),
-                        ],
-                      ),
+                      trailing: actions,
                       onTap: () => onSelected(artifact.path),
                     );
                   },
@@ -1473,6 +1638,60 @@ class _DistributionPlatforms extends ConsumerWidget {
   }
 }
 
+class _UploadProgress extends StatelessWidget {
+  const _UploadProgress({
+    required this.channel,
+    required this.upload,
+    required this.progress,
+    required this.phase,
+    required this.fileSent,
+    required this.onCancel,
+  });
+
+  final String channel;
+  final DistributionUpload upload;
+  final double progress;
+  final String phase;
+  final bool fileSent;
+  final ValueChanged<DistributionUpload> onCancel;
+
+  Future<void> _confirmCancel(BuildContext context) async {
+    final confirmed = await confirmDeletion(
+      context,
+      title: fileSent ? '停止等待「$channel」的结果？' : '取消上传到「$channel」？',
+      message: fileSent
+          ? '安装包已发出，停止等待无法撤回文件。请在平台查看处理结果。'
+          : '确认后将中断上传，平台已收到的文件无法撤回。',
+      details: upload.filePath,
+      dismissWhen: upload.finished,
+      cancelLabel: fileSent ? '继续等待' : '继续上传',
+      confirmLabel: fileSent ? '确认停止' : '确认取消',
+    );
+    if (confirmed && context.mounted) onCancel(upload);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final action = fileSent ? '停止等待' : '取消上传';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 10),
+        LinearProgressIndicator(value: progress),
+        const SizedBox(height: 4),
+        Text(phase, style: Theme.of(context).textTheme.bodySmall),
+        const SizedBox(height: 10),
+        OutlinedButton.icon(
+          key: ValueKey('cancel-upload-$channel'),
+          onPressed: () => _confirmCancel(context),
+          icon: const Icon(Icons.stop_circle_outlined, size: 18),
+          label: Text(action),
+        ),
+      ],
+    );
+  }
+}
+
 class _PgyerTile extends ConsumerWidget {
   const _PgyerTile({
     required this.artifact,
@@ -1495,8 +1714,7 @@ class _PgyerTile extends ConsumerWidget {
     final hasGlobalKey = env.globalPgyerApiKey.isNotEmpty;
     final hasApiKey = hasProjectKey || hasGlobalKey;
     final keySource = hasProjectKey ? '项目配置' : (hasGlobalKey ? '全局配置' : '');
-    final isUploading =
-        state.pgyerUploadProgress > 0 && state.pgyerUploadProgress < 1.0;
+    final upload = controller.pgyerUpload;
     final hasResult = state.pgyerUploadResult != null;
     final storedDownloadUrl = pgyerConfig.buildShortcutUrl.isEmpty
         ? null
@@ -1593,18 +1811,6 @@ class _PgyerTile extends ConsumerWidget {
                     ],
                   ],
                 ),
-              if (isUploading) ...[
-                const SizedBox(height: 10),
-                LinearProgressIndicator(value: state.pgyerUploadProgress),
-                const SizedBox(height: 4),
-                Text(
-                  state.pgyerUploadPhase,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
               if (hasResult) ...[
                 const SizedBox(height: 10),
                 Container(
@@ -1633,24 +1839,33 @@ class _PgyerTile extends ConsumerWidget {
                   ),
                 ),
               ],
-              const SizedBox(height: 10),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton(
-                  onPressed: artifact == null || !hasApiKey || isUploading
-                      ? null
-                      : () => controller.uploadToPgyer(artifact!.path),
-                  child: Text(
-                    isUploading
-                        ? '上传中...'
-                        : artifact == null
-                        ? '请选择文件'
-                        : hasApiKey
-                        ? '上传到蒲公英'
-                        : '请先配置 API Key',
+              if (upload != null)
+                _UploadProgress(
+                  channel: '蒲公英',
+                  upload: upload,
+                  progress: state.pgyerUploadProgress,
+                  phase: state.pgyerUploadPhase,
+                  fileSent: controller.pgyerFileSent,
+                  onCancel: controller.cancelPgyerUpload,
+                )
+              else ...[
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton(
+                    onPressed: artifact == null || !hasApiKey
+                        ? null
+                        : () => controller.uploadToPgyer(artifact!.path),
+                    child: Text(
+                      artifact == null
+                          ? '请选择文件'
+                          : hasApiKey
+                          ? '上传到蒲公英'
+                          : '请先配置 API Key',
+                    ),
                   ),
                 ),
-              ),
+              ],
             ],
           ),
         ),
@@ -1823,8 +2038,7 @@ class _FirTile extends ConsumerWidget {
     final tokenSource = hasProjectToken
         ? '项目配置'
         : (hasGlobalToken ? '全局配置' : '');
-    final isUploading =
-        state.firUploadProgress > 0 && state.firUploadProgress < 1.0;
+    final upload = controller.firUpload;
     final hasResult = state.firUploadResult != null;
     final storedDownloadUrl = firConfig.shortCode.isEmpty
         ? null
@@ -1908,18 +2122,6 @@ class _FirTile extends ConsumerWidget {
                     ],
                   ],
                 ),
-              if (isUploading) ...[
-                const SizedBox(height: 10),
-                LinearProgressIndicator(value: state.firUploadProgress),
-                const SizedBox(height: 4),
-                Text(
-                  state.firUploadPhase,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
               if (hasResult) ...[
                 const SizedBox(height: 10),
                 Container(
@@ -1948,24 +2150,33 @@ class _FirTile extends ConsumerWidget {
                   ),
                 ),
               ],
-              const SizedBox(height: 10),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton(
-                  onPressed: artifact == null || !hasApiToken || isUploading
-                      ? null
-                      : () => controller.uploadToFir(artifact!.path),
-                  child: Text(
-                    isUploading
-                        ? '上传中...'
-                        : artifact == null
-                        ? '请选择文件'
-                        : hasApiToken
-                        ? '上传到 fir.im'
-                        : '请先配置 API Token',
+              if (upload != null)
+                _UploadProgress(
+                  channel: 'fir.im',
+                  upload: upload,
+                  progress: state.firUploadProgress,
+                  phase: state.firUploadPhase,
+                  fileSent: controller.firFileSent,
+                  onCancel: controller.cancelFirUpload,
+                )
+              else ...[
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton(
+                    onPressed: artifact == null || !hasApiToken
+                        ? null
+                        : () => controller.uploadToFir(artifact!.path),
+                    child: Text(
+                      artifact == null
+                          ? '请选择文件'
+                          : hasApiToken
+                          ? '上传到 fir.im'
+                          : '请先配置 API Token',
+                    ),
                   ),
                 ),
-              ),
+              ],
             ],
           ),
         ),

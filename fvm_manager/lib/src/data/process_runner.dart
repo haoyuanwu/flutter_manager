@@ -94,6 +94,7 @@ class ProcessRunner {
     Map<String, String>? environment,
     bool includeParentEnvironment = true,
     bool runInShell = false,
+    bool closeStdin = false,
     Duration? timeout,
   }) async {
     final id =
@@ -113,6 +114,7 @@ class ProcessRunner {
     final stderrFuture = process.stderr
         .transform(const Utf8Decoder(allowMalformed: true))
         .join();
+    if (closeStdin) await process.stdin.close();
 
     var timedOut = false;
     var exitCodeFuture = process.exitCode;

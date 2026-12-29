@@ -115,6 +115,8 @@ class FlutterCommandService {
     required String workingDirectory,
     required List<String> arguments,
     List<String>? displayArguments,
+    Map<String, String>? environment,
+    bool? runInShell,
     required void Function(String output) onOutput,
   }) async {
     if (isRunning(taskId)) throw Exception('该任务已在运行');
@@ -123,7 +125,8 @@ class FlutterCommandService {
       executable: executable,
       arguments: arguments,
       workingDirectory: workingDirectory,
-      runInShell: Platform.isWindows,
+      environment: environment,
+      runInShell: runInShell ?? Platform.isWindows,
     );
     onOutput(
       r'$ '

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:yaml/yaml.dart';
+import 'android_gradle_project.dart';
 
 /// Only inspect known icon locations; never scan the project's build/cache tree.
 class ProjectIconService {
@@ -38,8 +39,12 @@ class ProjectIconService {
     }
 
     var resource = 'mipmap/ic_launcher';
+    final android = await AndroidGradleProject.find(projectPath);
+    final main = android == null
+        ? path('android/app/src/main')
+        : [android.modulePath, 'src', 'main'].join(Platform.pathSeparator);
     try {
-      final manifest = File(path('android/app/src/main/AndroidManifest.xml'));
+      final manifest = File('$main/AndroidManifest.xml');
       if (await manifest.exists()) {
         final source = await manifest.readAsString();
         final application = RegExp(
@@ -57,13 +62,19 @@ class ProjectIconService {
     final parts = resource.split('/');
     for (final density in ['xxxhdpi', 'xxhdpi', 'xhdpi', 'hdpi', 'mdpi', '']) {
       for (final extension in ['png', 'webp']) {
-        final icon = await existing(
-          'android/app/src/main/res/${parts[0]}${density.isEmpty ? '' : '-$density'}/${parts[1]}.$extension',
+        final icon = File(
+          [
+            main,
+            'res',
+            '${parts[0]}${density.isEmpty ? '' : '-$density'}',
+            '${parts[1]}.$extension',
+          ].join(Platform.pathSeparator),
         );
-        if (icon != null) return icon;
+        if (await icon.exists()) return icon.path;
       }
     }
 
+    if (android != null) return null;
     for (final platform in ['macos', 'ios']) {
       final directory = '$platform/Runner/Assets.xcassets/AppIcon.appiconset';
       try {

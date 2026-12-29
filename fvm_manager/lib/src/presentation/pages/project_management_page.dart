@@ -25,6 +25,9 @@ class _ProjectManagementState extends ConsumerState<_ProjectManagement> {
     final selected = state.managedProjects
         .where((project) => project.path == state.selectedManagedProjectPath)
         .firstOrNull;
+    final projectType = selected?.isNativeAndroid == true
+        ? '原生安卓项目'
+        : 'Flutter 项目';
     final console = _ProjectConsoleReveal(
       key: _consoleKey,
       state: state,
@@ -39,12 +42,12 @@ class _ProjectManagementState extends ConsumerState<_ProjectManagement> {
           WorkbenchPageHeader(
             title: '项目管理',
             accentColor: Theme.of(context).colorScheme.secondary,
-            subtitle: '管理本地 Flutter 项目并执行常用开发、构建命令。',
+            subtitle: '管理本地 Flutter 和原生安卓项目，运行应用或构建安装包。',
             breakpoint: 1080,
             actions: [
               if (selected != null) ...[
                 PopupMenuButton<String>(
-                  tooltip: '选择打开 Flutter 项目的工具',
+                  tooltip: '选择打开 $projectType 的工具',
                   padding: EdgeInsets.zero,
                   child: Container(
                     padding: const EdgeInsets.symmetric(
@@ -67,7 +70,9 @@ class _ProjectManagementState extends ConsumerState<_ProjectManagement> {
                         ),
                         const SizedBox(width: 8),
                         Text(
-                          '打开 Flutter 项目',
+                          selected.isNativeAndroid
+                              ? '打开原生安卓项目'
+                              : '打开 Flutter 项目',
                           style: TextStyle(
                             color: Theme.of(
                               context,
@@ -97,20 +102,20 @@ class _ProjectManagementState extends ConsumerState<_ProjectManagement> {
                     }
                   },
                   itemBuilder: (_) => [
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'android_studio_flutter',
                       child: ListTile(
-                        leading: Icon(Icons.android),
-                        title: Text('Android Studio 打开 Flutter 项目'),
+                        leading: const Icon(Icons.android),
+                        title: Text('Android Studio 打开 $projectType'),
                         dense: true,
                         contentPadding: EdgeInsets.zero,
                       ),
                     ),
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'vscode',
                       child: ListTile(
-                        leading: Icon(Icons.code),
-                        title: Text('VS Code 打开 Flutter 项目'),
+                        leading: const Icon(Icons.code),
+                        title: Text('VS Code 打开 $projectType'),
                         dense: true,
                         contentPadding: EdgeInsets.zero,
                       ),
@@ -126,10 +131,11 @@ class _ProjectManagementState extends ConsumerState<_ProjectManagement> {
                     ),
                   ],
                 ),
-                if (selected.hasAndroid ||
-                    selected.hasIos ||
-                    selected.hasMacos ||
-                    selected.hasWindows) ...[
+                if (!selected.isNativeAndroid &&
+                    (selected.hasAndroid ||
+                        selected.hasIos ||
+                        selected.hasMacos ||
+                        selected.hasWindows)) ...[
                   PopupMenuButton<String>(
                     tooltip: '选择原生平台及对应开发工具',
                     padding: EdgeInsets.zero,
@@ -218,18 +224,20 @@ class _ProjectManagementState extends ConsumerState<_ProjectManagement> {
                 ],
               ],
 
-              OutlinedButton.icon(
-                key: const ValueKey('manage-project-dependencies-button'),
-                onPressed:
-                    state.loading ||
-                        !state.managedProjects.any(
-                          (project) => project.pathExists,
-                        )
-                    ? null
-                    : () => showProjectDependenciesDialog(context, state),
-                icon: const Icon(Icons.playlist_add_check_outlined),
-                label: const Text('管理依赖'),
-              ),
+              if (selected?.isNativeAndroid != true)
+                OutlinedButton.icon(
+                  key: const ValueKey('manage-project-dependencies-button'),
+                  onPressed:
+                      state.loading ||
+                          !state.managedProjects.any(
+                            (project) =>
+                                project.pathExists && !project.isNativeAndroid,
+                          )
+                      ? null
+                      : () => showProjectDependenciesDialog(context, state),
+                  icon: const Icon(Icons.playlist_add_check_outlined),
+                  label: const Text('管理依赖'),
+                ),
               OutlinedButton.icon(
                 onPressed: state.loading ? null : controller.addManagedProject,
                 icon: const Icon(Icons.folder_open_outlined),
@@ -278,7 +286,7 @@ class _ProjectManagementState extends ConsumerState<_ProjectManagement> {
                           ? state.consoleTabs.isEmpty
                                 ? const Card(
                                     child: Center(
-                                      child: Text('请添加或选择一个 Flutter 项目'),
+                                      child: Text('请添加或选择 Flutter 或原生安卓项目'),
                                     ),
                                   )
                                 : SingleChildScrollView(child: console)
@@ -331,7 +339,7 @@ class _ProjectListState extends ConsumerState<_ProjectList> {
           (p) =>
               (_selectedTag == null || p.tags.contains(_selectedTag)) &&
               (query.isEmpty ||
-                  '${p.displayName} ${p.name} ${p.path} ${p.tags.join(' ')}'
+                  '${p.displayName} ${p.name} ${p.path} ${p.tags.join(' ')} ${p.isNativeAndroid ? '原生安卓 Android' : 'Flutter'}'
                       .toLowerCase()
                       .contains(query)),
         )
@@ -508,14 +516,17 @@ class _ProjectListState extends ConsumerState<_ProjectList> {
                           ),
                           subtitle: Text(
                             [
+                              if (project.isNativeAndroid) '原生安卓',
                               if (project.alias.trim().isNotEmpty) project.name,
                               if (!project.pathExists)
                                 '目录不存在'
-                              else if (project.fvmVersion == null)
-                                '默认 Flutter'
-                              else
-                                'FVM ${project.fvmVersion}',
+                              else if (!project.isNativeAndroid)
+                                project.fvmVersion == null
+                                    ? '默认 Flutter'
+                                    : 'FVM ${project.fvmVersion}',
                             ].join(' · '),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
                           trailing: _ProjectMoreMenu(project: project),
                           onTap: () => ref
@@ -678,7 +689,7 @@ class _CollapsedProjectList extends ConsumerWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 4),
                 child: Tooltip(
                   message:
-                      '${project.displayName}\n${project.path}'
+                      '${project.displayName}${project.isNativeAndroid ? ' · 原生安卓' : ''}\n${project.path}'
                       '${project.pathExists ? '' : '\n目录不存在'}',
                   child: Semantics(
                     label: project.displayName,
@@ -726,8 +737,15 @@ class _ProjectLogo extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final iconPath = ref.watch(projectIconProvider(project.path)).asData?.value;
+    final fallback = project.isNativeAndroid
+        ? Icon(
+            Icons.android,
+            size: size,
+            color: Theme.of(context).colorScheme.primary,
+          )
+        : FlutterLogo(size: size);
     final Widget logo = iconPath == null
-        ? FlutterLogo(size: size)
+        ? fallback
         : ClipRRect(
             borderRadius: BorderRadius.circular(6),
             child: Image.file(
@@ -737,7 +755,7 @@ class _ProjectLogo extends ConsumerWidget {
               cacheWidth: (size * MediaQuery.devicePixelRatioOf(context))
                   .round(),
               fit: BoxFit.contain,
-              errorBuilder: (_, _, _) => FlutterLogo(size: size),
+              errorBuilder: (_, _, _) => fallback,
             ),
           );
     return SizedBox(
@@ -803,15 +821,16 @@ class _ProjectMoreMenu extends ConsumerWidget {
           contentPadding: EdgeInsets.zero,
         ),
       ),
-      const PopupMenuItem(
-        value: 'pub_get',
-        child: ListTile(
-          leading: Icon(Icons.download),
-          title: Text('Pub Get'),
-          dense: true,
-          contentPadding: EdgeInsets.zero,
+      if (!project.isNativeAndroid)
+        const PopupMenuItem(
+          value: 'pub_get',
+          child: ListTile(
+            leading: Icon(Icons.download),
+            title: Text('Pub Get'),
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+          ),
         ),
-      ),
       const PopupMenuItem(
         value: 'clean',
         child: ListTile(
@@ -831,20 +850,28 @@ class _ProjectMoreMenu extends ConsumerWidget {
           contentPadding: EdgeInsets.zero,
         ),
       ),
-      const PopupMenuItem(
+      PopupMenuItem(
         value: 'android_studio',
         child: ListTile(
-          leading: Icon(Icons.android),
-          title: Text('Android Studio 打开 Flutter 项目'),
+          leading: const Icon(Icons.android),
+          title: Text(
+            project.isNativeAndroid
+                ? 'Android Studio 打开原生安卓项目'
+                : 'Android Studio 打开 Flutter 项目',
+          ),
           dense: true,
           contentPadding: EdgeInsets.zero,
         ),
       ),
-      const PopupMenuItem(
+      PopupMenuItem(
         value: 'vscode',
         child: ListTile(
-          leading: Icon(Icons.code),
-          title: Text('VS Code 打开 Flutter 项目'),
+          leading: const Icon(Icons.code),
+          title: Text(
+            project.isNativeAndroid
+                ? 'VS Code 打开原生安卓项目'
+                : 'VS Code 打开 Flutter 项目',
+          ),
           dense: true,
           contentPadding: EdgeInsets.zero,
         ),
@@ -1195,6 +1222,11 @@ class _ProjectDetail extends ConsumerWidget {
       );
     }
     final targets = _availableTargets(project);
+    final native = project.isNativeAndroid;
+    final running = controller.selectedTaskActive('run');
+    final hasNativeFlavors = native && project.androidFlavors.isNotEmpty;
+    final selectedBuildCount = state.selectedAndroidFlavors.length;
+    final missingBuildFlavor = hasNativeFlavors && selectedBuildCount == 0;
     return SingleChildScrollView(
       key: PageStorageKey('project-detail-${project.path}'),
       primary: false,
@@ -1263,9 +1295,16 @@ class _ProjectDetail extends ConsumerWidget {
                     runSpacing: 8,
                     children: [
                       if (project.hasAndroid)
-                        const Chip(
-                          avatar: Icon(Icons.android, size: 18),
-                          label: Text('Android'),
+                        Chip(
+                          avatar: const Icon(Icons.android, size: 18),
+                          label: Text(native ? '原生安卓' : 'Android'),
+                        ),
+                      if (native && project.bugly.bundleId.isNotEmpty)
+                        Chip(
+                          label: Text(
+                            project.bugly.bundleId,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                       if (project.hasIos) const Chip(label: Text('iOS')),
                       if (project.hasWindows)
@@ -1273,12 +1312,14 @@ class _ProjectDetail extends ConsumerWidget {
                       if (project.hasMacos) const Chip(label: Text('macOS')),
                     ],
                   ),
-                  const SizedBox(height: 14),
-                  _ProjectFvmSelector(
-                    project: project,
-                    state: state,
-                    controller: controller,
-                  ),
+                  if (!native) ...[
+                    const SizedBox(height: 14),
+                    _ProjectFvmSelector(
+                      project: project,
+                      state: state,
+                      controller: controller,
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -1363,10 +1404,11 @@ class _ProjectDetail extends ConsumerWidget {
                                         isDense: true,
                                       ),
                                       items: [
-                                        const DropdownMenuItem(
-                                          value: null,
-                                          child: Text('自动选择'),
-                                        ),
+                                        if (!native)
+                                          const DropdownMenuItem(
+                                            value: null,
+                                            child: Text('自动选择'),
+                                          ),
                                         ...state.devices.map(
                                           (d) => DropdownMenuItem(
                                             value: d['id'],
@@ -1378,6 +1420,9 @@ class _ProjectDetail extends ConsumerWidget {
                                           ),
                                         ),
                                       ],
+                                      hint: native
+                                          ? const Text('请选择 Android 设备')
+                                          : null,
                                       onChanged: controller.selectDevice,
                                     )
                                   : InputDecorator(
@@ -1387,7 +1432,9 @@ class _ProjectDetail extends ConsumerWidget {
                                         isDense: true,
                                       ),
                                       child: Text(
-                                        '未检测到已连接设备',
+                                        native
+                                            ? '未检测到已授权的 Android 设备'
+                                            : '未检测到已连接设备',
                                         style: TextStyle(
                                           color: Theme.of(
                                             context,
@@ -1443,10 +1490,45 @@ class _ProjectDetail extends ConsumerWidget {
                       },
                     ),
                   ),
+                  if (hasNativeFlavors)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: DropdownButtonFormField<String>(
+                        key: ValueKey(
+                          'android-run-flavor-${project.path}-${project.runFlavor}',
+                        ),
+                        isExpanded: true,
+                        initialValue: project.runFlavor,
+                        hint: const Text('请选择一个渠道'),
+                        decoration: const InputDecoration(
+                          labelText: '运行渠道',
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                        ),
+                        items: [
+                          for (final flavor in project.androidFlavors)
+                            DropdownMenuItem(
+                              value: flavor,
+                              child: Text(flavor),
+                            ),
+                        ],
+                        onChanged: running
+                            ? null
+                            : (value) {
+                                if (value != null) {
+                                  controller.selectAndroidRunFlavor(value);
+                                }
+                              },
+                      ),
+                    ),
                   Padding(
                     padding: const EdgeInsets.only(bottom: 16),
                     child: Text(
-                      runMode == ProjectRunMode.debug
+                      hasNativeFlavors
+                          ? '运行时只安装所选渠道的 APK，控制台显示应用日志。打包渠道可在「构建与打包」中多选。'
+                          : native
+                          ? '在所选设备上安装并启动 APK，控制台显示构建输出和当前应用的 Logcat 日志。'
+                          : runMode == ProjectRunMode.debug
                           ? 'Debug 支持热重载与热重启，适合日常开发。'
                           : 'Release 用于验证正式运行效果，不支持热重载与热重启。',
                       style: TextStyle(
@@ -1460,37 +1542,48 @@ class _ProjectDetail extends ConsumerWidget {
                     runSpacing: 10,
                     children: [
                       FilledButton.icon(
-                        onPressed: controller.selectedTaskActive('run')
+                        onPressed:
+                            running ||
+                                (native && state.selectedDeviceId == null) ||
+                                (hasNativeFlavors && project.runFlavor == null)
                             ? null
                             : controller.runManagedProject,
                         icon: const Icon(Icons.play_arrow),
-                        label: const Text('Flutter Run'),
+                        label: Text(native ? '运行应用' : 'Flutter Run'),
                       ),
-                      OutlinedButton.icon(
-                        onPressed:
-                            controller.selectedTaskActive('run') &&
-                                controller.selectedRunSupportsHotActions
-                            ? controller.hotReloadManagedProject
-                            : null,
-                        icon: const Icon(Icons.bolt),
-                        label: const Text('热重载'),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed:
-                            controller.selectedTaskActive('run') &&
-                                controller.selectedRunSupportsHotActions
-                            ? controller.hotRestartManagedProject
-                            : null,
-                        icon: const Icon(Icons.restart_alt),
-                        label: const Text('热重启'),
-                      ),
+                      if (!native)
+                        OutlinedButton.icon(
+                          onPressed:
+                              controller.selectedTaskActive('run') &&
+                                  controller.selectedRunSupportsHotActions
+                              ? controller.hotReloadManagedProject
+                              : null,
+                          icon: const Icon(Icons.bolt),
+                          label: const Text('热重载'),
+                        ),
+                      if (!native)
+                        OutlinedButton.icon(
+                          onPressed:
+                              controller.selectedTaskActive('run') &&
+                                  controller.selectedRunSupportsHotActions
+                              ? controller.hotRestartManagedProject
+                              : null,
+                          icon: const Icon(Icons.restart_alt),
+                          label: const Text('热重启'),
+                        ),
                       OutlinedButton.icon(
                         onPressed: controller.selectedTaskActive('run')
                             ? controller.rerunManagedProject
                             : null,
                         icon: const Icon(Icons.replay),
-                        label: const Text('Rerun'),
+                        label: Text(native ? '重新运行' : 'Rerun'),
                       ),
+                      if (native && running)
+                        OutlinedButton.icon(
+                          onPressed: controller.stopSelectedRun,
+                          icon: const Icon(Icons.stop_circle_outlined),
+                          label: const Text('停止运行'),
+                        ),
                     ],
                   ),
                   const Padding(
@@ -1501,15 +1594,16 @@ class _ProjectDetail extends ConsumerWidget {
                     spacing: 10,
                     runSpacing: 10,
                     children: [
-                      OutlinedButton.icon(
-                        onPressed:
-                            controller.selectedTaskActive('operation') ||
-                                controller.selectedTaskActive('build')
-                            ? null
-                            : controller.projectPubGet,
-                        icon: const Icon(Icons.download),
-                        label: const Text('Pub Get'),
-                      ),
+                      if (!native)
+                        OutlinedButton.icon(
+                          onPressed:
+                              controller.selectedTaskActive('operation') ||
+                                  controller.selectedTaskActive('build')
+                              ? null
+                              : controller.projectPubGet,
+                          icon: const Icon(Icons.download),
+                          label: const Text('Pub Get'),
+                        ),
                       OutlinedButton.icon(
                         onPressed:
                             controller.selectedTaskActive('operation') ||
@@ -1517,26 +1611,29 @@ class _ProjectDetail extends ConsumerWidget {
                             ? null
                             : controller.projectClean,
                         icon: const Icon(Icons.cleaning_services_outlined),
-                        label: const Text('Clean'),
+                        label: Text(native ? 'Gradle Clean' : 'Clean'),
                       ),
-                      OutlinedButton.icon(
-                        onPressed: controller.openProjectDevTools,
-                        icon: const Icon(Icons.open_in_browser),
-                        label: const Text('DevTools'),
-                      ),
-                      FlutterStartupLockButton(
-                        key: ValueKey('unlock-${project.path}'),
-                        inspect: () =>
-                            controller.inspectProjectStartupLock(project.path),
-                        stop: (report, force) =>
-                            controller.stopProjectStartupLock(
-                              project.path,
-                              report,
-                              force: force,
-                            ),
-                        rerun: () =>
-                            controller.rerunProjectAfterUnlock(project.path),
-                      ),
+                      if (!native)
+                        OutlinedButton.icon(
+                          onPressed: controller.openProjectDevTools,
+                          icon: const Icon(Icons.open_in_browser),
+                          label: const Text('DevTools'),
+                        ),
+                      if (!native)
+                        FlutterStartupLockButton(
+                          key: ValueKey('unlock-${project.path}'),
+                          inspect: () => controller.inspectProjectStartupLock(
+                            project.path,
+                          ),
+                          stop: (report, force) =>
+                              controller.stopProjectStartupLock(
+                                project.path,
+                                report,
+                                force: force,
+                              ),
+                          rerun: () =>
+                              controller.rerunProjectAfterUnlock(project.path),
+                        ),
                       if (state.consoleTabs.isEmpty &&
                           !state.showMainWindowConsole &&
                           !controller.selectedProjectBuildConsoleVisible)
@@ -1554,7 +1651,9 @@ class _ProjectDetail extends ConsumerWidget {
           _CollapsibleProjectSection(
             key: ValueKey('build-section-${project.path}'),
             title: '构建与打包',
-            subtitle: '构建平台、模式、渠道、产物目录及打包操作',
+            subtitle: hasNativeFlavors
+                ? '打包渠道可多选 · 已选 $selectedBuildCount/${project.androidFlavors.length}'
+                : '构建平台、模式、渠道、产物目录及打包操作',
             icon: Icons.inventory_2_outlined,
             child: Card(
               child: Padding(
@@ -1613,6 +1712,11 @@ class _ProjectDetail extends ConsumerWidget {
                               border: OutlineInputBorder(),
                             ),
                             items: ProjectBuildMode.values
+                                .where(
+                                  (mode) =>
+                                      !native ||
+                                      mode != ProjectBuildMode.profile,
+                                )
                                 .map(
                                   (mode) => DropdownMenuItem(
                                     value: mode,
@@ -1643,14 +1747,18 @@ class _ProjectDetail extends ConsumerWidget {
                             style: TextStyle(fontWeight: FontWeight.w600),
                           ),
                           const SizedBox(width: 8),
-                          Text(
-                            state.selectedAndroidFlavors.isEmpty
-                                ? '未选择时构建默认渠道'
-                                : '已选择 ${state.selectedAndroidFlavors.length} 个',
-                            style: TextStyle(
-                              color: Theme.of(
-                                context,
-                              ).colorScheme.onSurfaceVariant,
+                          Flexible(
+                            child: Text(
+                              selectedBuildCount > 0
+                                  ? '已选择 $selectedBuildCount 个'
+                                  : native
+                                  ? '请至少选择一个打包渠道'
+                                  : '未选择时构建默认渠道',
+                              style: TextStyle(
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.onSurfaceVariant,
+                              ),
                             ),
                           ),
                         ],
@@ -1695,52 +1803,58 @@ class _ProjectDetail extends ConsumerWidget {
                           Expanded(
                             child: SwitchListTile(
                               contentPadding: EdgeInsets.zero,
-                              title: const Text('构建前执行 Clean + Pub Get'),
+                              title: Text(
+                                native
+                                    ? '构建前执行 Gradle Clean'
+                                    : '构建前执行 Clean + Pub Get',
+                              ),
                               value: state.cleanBeforeBuild,
                               onChanged: controller.selectedTaskActive('build')
                                   ? null
                                   : controller.setCleanBeforeBuild,
                             ),
                           ),
-                          const SizedBox(width: 16),
-                          SizedBox(
-                            width: 260,
-                            child: DropdownButtonFormField<String>(
-                              isExpanded: true,
-                              initialValue: state.androidTargetPlatform,
-                              decoration: const InputDecoration(
-                                labelText: 'Android 目标架构',
-                                border: OutlineInputBorder(),
+                          if (!native) const SizedBox(width: 16),
+                          if (!native)
+                            SizedBox(
+                              width: 260,
+                              child: DropdownButtonFormField<String>(
+                                isExpanded: true,
+                                initialValue: state.androidTargetPlatform,
+                                decoration: const InputDecoration(
+                                  labelText: 'Android 目标架构',
+                                  border: OutlineInputBorder(),
+                                ),
+                                items: const [
+                                  DropdownMenuItem(
+                                    value: 'android-arm64',
+                                    child: Text('arm64-v8a'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'android-arm',
+                                    child: Text('armeabi-v7a'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'android-arm,android-arm64',
+                                    child: Text('32 位 + 64 位'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'android-x64',
+                                    child: Text('x86_64'),
+                                  ),
+                                ],
+                                onChanged:
+                                    controller.selectedTaskActive('build')
+                                    ? null
+                                    : (value) {
+                                        if (value != null) {
+                                          controller.setAndroidTargetPlatform(
+                                            value,
+                                          );
+                                        }
+                                      },
                               ),
-                              items: const [
-                                DropdownMenuItem(
-                                  value: 'android-arm64',
-                                  child: Text('arm64-v8a'),
-                                ),
-                                DropdownMenuItem(
-                                  value: 'android-arm',
-                                  child: Text('armeabi-v7a'),
-                                ),
-                                DropdownMenuItem(
-                                  value: 'android-arm,android-arm64',
-                                  child: Text('32 位 + 64 位'),
-                                ),
-                                DropdownMenuItem(
-                                  value: 'android-x64',
-                                  child: Text('x86_64'),
-                                ),
-                              ],
-                              onChanged: controller.selectedTaskActive('build')
-                                  ? null
-                                  : (value) {
-                                      if (value != null) {
-                                        controller.setAndroidTargetPlatform(
-                                          value,
-                                        );
-                                      }
-                                    },
                             ),
-                          ),
                         ],
                       ),
                     ],
@@ -1883,6 +1997,7 @@ class _ProjectDetail extends ConsumerWidget {
                             onPressed: () => _showPackageGuide(
                               context,
                               state.projectBuildTarget,
+                              project,
                             ),
                             icon: const Icon(Icons.menu_book, size: 18),
                           ),
@@ -1891,30 +2006,33 @@ class _ProjectDetail extends ConsumerWidget {
                         FilledButton.icon(
                           onPressed:
                               controller.selectedTaskActive('build') ||
+                                  missingBuildFlavor ||
                                   targets.isEmpty
                               ? null
                               : controller.buildManagedProject,
                           icon: const Icon(Icons.inventory_2_outlined),
                           label: Text(
-                            state.selectedAndroidFlavors.length > 1
-                                ? '连续构建 ${state.selectedAndroidFlavors.length} 个渠道'
-                                : project.bugly.enabled
+                            selectedBuildCount > 1
+                                ? '连续构建 $selectedBuildCount 个渠道'
+                                : !native && project.bugly.enabled
                                 ? '构建并上传 Bugly'
                                 : '开始构建',
                           ),
                         ),
                       ],
                     ),
-                    if (project.hasAndroid &&
+                    if (!native &&
+                        project.hasAndroid &&
                         (state.projectBuildTarget == ProjectBuildTarget.apk ||
                             state.projectBuildTarget ==
                                 ProjectBuildTarget.appbundle)) ...[
                       const Divider(height: 32),
                       _BuglySettings(project: project, state: state),
                     ],
-                    if (state.projectBuildTarget == ProjectBuildTarget.apk ||
-                        state.projectBuildTarget ==
-                            ProjectBuildTarget.appbundle) ...[
+                    if (!native &&
+                        (state.projectBuildTarget == ProjectBuildTarget.apk ||
+                            state.projectBuildTarget ==
+                                ProjectBuildTarget.appbundle)) ...[
                       const Divider(height: 32),
                       _CustomCommandEditor(project: project, state: state),
                     ],
@@ -1961,83 +2079,115 @@ class _ProjectDetail extends ConsumerWidget {
       title: '确认清理 build 目录？',
       message:
           '将删除项目中的 build 目录，此操作不可撤销。\n\n'
-          '${project.path}${Platform.pathSeparator}build',
+          '${project.buildDirectory}',
       confirmLabel: '确认清理',
     );
-    if (confirmed) await controller.clearProjectBuildDirectory();
+    if (confirmed &&
+        controller.selectedManagedProject?.buildDirectory ==
+            project.buildDirectory) {
+      await controller.clearProjectBuildDirectory();
+    }
   }
 
   static void _showPackageGuide(
     BuildContext context,
     ProjectBuildTarget target,
+    FlutterProject project,
   ) {
     showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text('${_targetLabel(target)} 打包指南'),
         content: SingleChildScrollView(
-          child: switch (target) {
-            ProjectBuildTarget.apk ||
-            ProjectBuildTarget.appbundle => const _PackageGuideContent(
-              steps: [
-                (
-                  '产物位置',
-                  'build/app/outputs/flutter-apk/ (APK) 或 flutter-aab/ (AAB)',
-                ),
-                (
-                  '签名',
-                  '正式发布需配置签名密钥：在 android/app/build.gradle 中设置 signingConfigs',
-                ),
-                (
-                  'Play Store',
-                  'AAB 格式上传 Google Play Console；APK 可直接分发或上传其他应用市场',
-                ),
-                ('加固', '可使用 360加固保 / 梆梆安全 等工具对 APK 进行加固后再分发'),
-              ],
-            ),
-            ProjectBuildTarget.ios => const _PackageGuideContent(
-              steps: [
-                ('产物位置', 'build/ios/archive/ 目录下'),
-                (
-                  'Xcode 签名',
-                  '需在 Xcode 中配置 Team、Bundle Identifier、Provisioning Profile',
-                ),
-                (
-                  '打包 IPA',
-                  'Xcode → Product → Archive → Distribute App → 选择分发方式',
-                ),
-                (
-                  'TestFlight',
-                  '导出为 App Store Connect 格式，上传后可在 TestFlight 分发测试',
-                ),
-                ('Ad Hoc', '导出为 Ad Hoc 格式，生成 .ipa 文件，通过蒲公英/Fir 等平台分发'),
-              ],
-            ),
-            ProjectBuildTarget.macos => const _PackageGuideContent(
-              steps: [
-                ('产物位置', 'build/macos/Build/Products/Release/ 目录下，为 .app 包'),
-                (
-                  '打包 DMG',
-                  '点击归档图标选择单架构或双架构；双架构依次生成两个 DMG，Release 应用需包含两个架构；文件名包含版本号',
-                ),
-                ('签名公证', '正式分发需进行代码签名和 Apple 公证：codesign + notarytool'),
-                ('拖拽安装', 'DMG 内放入 Applications 快捷方式，用户拖拽即可安装'),
-                ('Homebrew Cask', '可提交至 homebrew-cask 供用户 brew install 安装'),
-              ],
-            ),
-            ProjectBuildTarget.windows => const _PackageGuideContent(
-              steps: [
-                (
-                  '产物位置',
-                  'build/windows/x64/runner/Release/ 目录下，含 .exe 和 DLL 文件',
-                ),
-                ('Inno Setup', '安装 Inno Setup 后，可使用本工具的「生成安装包」按钮生成 setup.exe'),
-                ('NSIS', '或使用 NSIS (Nullsoft Scriptable Install System) 创建安装包'),
-                ('MSIX', 'Windows 10+ 推荐 MSIX 格式，可上传 Microsoft Store'),
-                ('直接压缩', '最简单方式：将 Release 目录压缩为 .zip 分发'),
-              ],
-            ),
-          },
+          child: project.isNativeAndroid
+              ? _PackageGuideContent(
+                  steps: [
+                    (
+                      '构建方式',
+                      '使用工程根目录的 Gradle Wrapper。APK 执行 assemble 任务，AAB 执行 bundle 任务。',
+                    ),
+                    ('渠道', '已配置渠道时至少勾选一个，按勾选顺序依次构建。没有配置渠道时直接构建所选模式。'),
+                    (
+                      '产物位置',
+                      '${project.buildDirectory}/outputs/${target == ProjectBuildTarget.apk ? 'apk' : 'bundle'}',
+                    ),
+                    ('签名', '请在应用模块的 Gradle 配置中设置 Release 签名。'),
+                  ],
+                )
+              : switch (target) {
+                  ProjectBuildTarget.apk ||
+                  ProjectBuildTarget.appbundle => const _PackageGuideContent(
+                    steps: [
+                      (
+                        '产物位置',
+                        'build/app/outputs/flutter-apk/ (APK) 或 flutter-aab/ (AAB)',
+                      ),
+                      (
+                        '签名',
+                        '正式发布需配置签名密钥：在 android/app/build.gradle 中设置 signingConfigs',
+                      ),
+                      (
+                        'Play Store',
+                        'AAB 格式上传 Google Play Console；APK 可直接分发或上传其他应用市场',
+                      ),
+                      ('加固', '可使用 360加固保 / 梆梆安全 等工具对 APK 进行加固后再分发'),
+                    ],
+                  ),
+                  ProjectBuildTarget.ios => const _PackageGuideContent(
+                    steps: [
+                      ('产物位置', 'build/ios/archive/ 目录下'),
+                      (
+                        'Xcode 签名',
+                        '需在 Xcode 中配置 Team、Bundle Identifier、Provisioning Profile',
+                      ),
+                      (
+                        '打包 IPA',
+                        'Xcode → Product → Archive → Distribute App → 选择分发方式',
+                      ),
+                      (
+                        'TestFlight',
+                        '导出为 App Store Connect 格式，上传后可在 TestFlight 分发测试',
+                      ),
+                      ('Ad Hoc', '导出为 Ad Hoc 格式，生成 .ipa 文件，通过蒲公英/Fir 等平台分发'),
+                    ],
+                  ),
+                  ProjectBuildTarget.macos => const _PackageGuideContent(
+                    steps: [
+                      (
+                        '产物位置',
+                        'build/macos/Build/Products/Release/ 目录下，为 .app 包',
+                      ),
+                      (
+                        '打包 DMG',
+                        '点击归档图标选择单架构或双架构；双架构依次生成两个 DMG，Release 应用需包含两个架构；文件名包含版本号',
+                      ),
+                      ('签名公证', '正式分发需进行代码签名和 Apple 公证：codesign + notarytool'),
+                      ('拖拽安装', 'DMG 内放入 Applications 快捷方式，用户拖拽即可安装'),
+                      (
+                        'Homebrew Cask',
+                        '可提交至 homebrew-cask 供用户 brew install 安装',
+                      ),
+                    ],
+                  ),
+                  ProjectBuildTarget.windows => const _PackageGuideContent(
+                    steps: [
+                      (
+                        '产物位置',
+                        'build/windows/x64/runner/Release/ 目录下，含 .exe 和 DLL 文件',
+                      ),
+                      (
+                        'Inno Setup',
+                        '安装 Inno Setup 后，可使用本工具的「生成安装包」按钮生成 setup.exe',
+                      ),
+                      (
+                        'NSIS',
+                        '或使用 NSIS (Nullsoft Scriptable Install System) 创建安装包',
+                      ),
+                      ('MSIX', 'Windows 10+ 推荐 MSIX 格式，可上传 Microsoft Store'),
+                      ('直接压缩', '最简单方式：将 Release 目录压缩为 .zip 分发'),
+                    ],
+                  ),
+                },
         ),
         actions: [
           TextButton(
@@ -2583,7 +2733,9 @@ class _ProjectVersionSettingsState
           ),
           const SizedBox(height: 4),
           Text(
-            '保存后修改项目 pubspec.yaml；Android 若写死版本号，也会同步对应 Gradle 配置。',
+            widget.project.isNativeAndroid
+                ? '保存到应用模块 Gradle 的 defaultConfig。由变量或脚本计算的版本需要在源文件中修改。'
+                : '保存后修改项目 pubspec.yaml；Android 若写死版本号，也会同步对应 Gradle 配置。',
             style: TextStyle(
               color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
@@ -2599,10 +2751,12 @@ class _ProjectVersionSettingsState
                 child: TextField(
                   key: const ValueKey('project-build-version-field'),
                   controller: _versionController,
-                  decoration: const InputDecoration(
-                    labelText: 'Version',
+                  decoration: InputDecoration(
+                    labelText: widget.project.isNativeAndroid
+                        ? 'versionName'
+                        : 'Version',
                     hintText: '1.2.3',
-                    border: OutlineInputBorder(),
+                    border: const OutlineInputBorder(),
                   ),
                 ),
               ),
@@ -2612,10 +2766,12 @@ class _ProjectVersionSettingsState
                   key: const ValueKey('project-build-number-field'),
                   controller: _buildNoController,
                   keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
-                    labelText: 'Build No',
+                  decoration: InputDecoration(
+                    labelText: widget.project.isNativeAndroid
+                        ? 'versionCode'
+                        : 'Build No',
                     hintText: '1',
-                    border: OutlineInputBorder(),
+                    border: const OutlineInputBorder(),
                   ),
                 ),
               ),
@@ -3266,7 +3422,8 @@ class _CommandConsoleState extends ConsumerState<_CommandConsole> {
                   ),
                 ),
                 const Spacer(),
-                if (unlockProjectPath != null)
+                if (unlockProjectPath != null &&
+                    controller.selectedManagedProject?.isNativeAndroid != true)
                   FlutterStartupLockButton(
                     key: ValueKey('console-unlock-$unlockProjectPath'),
                     compact: true,

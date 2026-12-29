@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:freezed_annotation/freezed_annotation.dart';
 
 part 'project_models.freezed.dart';
@@ -118,6 +120,8 @@ abstract class FlutterProject with _$FlutterProject {
     required DateTime lastOpened,
     String? description,
     String? fvmVersion,
+    String? nativeAndroidModule,
+    String? nativeRunFlavor,
     @Default(false) bool hasAndroid,
     @Default(false) bool hasIos,
     @Default(false) bool hasWindows,
@@ -142,6 +146,22 @@ abstract class FlutterProject with _$FlutterProject {
 
   String get displayName => alias.trim().isEmpty ? name : alias.trim();
 
+  /// null 表示 Flutter，空字符串表示应用模块即 Gradle 根工程。
+  bool get isNativeAndroid => nativeAndroidModule != null;
+
+  String? get runFlavor {
+    if (androidFlavors.contains(nativeRunFlavor)) return nativeRunFlavor;
+    return androidFlavors.length == 1 ? androidFlavors.single : null;
+  }
+
+  String get buildRoot {
+    final module = nativeAndroidModule;
+    if (module == null || module.isEmpty) return path;
+    return [path, ...module.split(':')].join(Platform.pathSeparator);
+  }
+
+  String get buildDirectory => '$buildRoot${Platform.pathSeparator}build';
+
   factory FlutterProject.fromMap(Map<String, dynamic> map) => FlutterProject(
     name: map['name'] as String? ?? 'Flutter Project',
     alias: map['alias'] as String? ?? '',
@@ -151,6 +171,8 @@ abstract class FlutterProject with _$FlutterProject {
         DateTime.fromMillisecondsSinceEpoch(0),
     description: map['description'] as String?,
     fvmVersion: map['fvmVersion'] as String?,
+    nativeAndroidModule: map['nativeAndroidModule'] as String?,
+    nativeRunFlavor: map['nativeRunFlavor'] as String?,
     hasAndroid: map['hasAndroid'] as bool? ?? false,
     hasIos: map['hasIos'] as bool? ?? false,
     hasWindows: map['hasWindows'] as bool? ?? false,
@@ -192,6 +214,8 @@ abstract class FlutterProject with _$FlutterProject {
     'lastOpened': lastOpened.toIso8601String(),
     'description': description,
     'fvmVersion': fvmVersion,
+    if (nativeAndroidModule != null) 'nativeAndroidModule': nativeAndroidModule,
+    if (nativeRunFlavor != null) 'nativeRunFlavor': nativeRunFlavor,
     'hasAndroid': hasAndroid,
     'hasIos': hasIos,
     'hasWindows': hasWindows,

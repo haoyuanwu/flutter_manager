@@ -35,7 +35,7 @@ class ApkInstallService {
   final PubEnvironmentService _environment;
   final String? adbExecutable;
 
-  Future<String> _findAdb() async {
+  Future<String> findAdb() async {
     if (adbExecutable != null) return adbExecutable!;
     final env = _environment.processEnvironment;
     final home = env[Platform.isWindows ? 'USERPROFILE' : 'HOME'];
@@ -74,7 +74,7 @@ class ApkInstallService {
   }
 
   Future<List<AndroidDevice>> listDevices() async {
-    final adb = await _findAdb();
+    final adb = await findAdb();
     final result = await _runner.run(
       executable: adb,
       arguments: const ['devices', '-l'],
@@ -102,7 +102,7 @@ class ApkInstallService {
     if (deviceId.trim().isEmpty) {
       throw const ApkInstallException('请先选择设备。');
     }
-    final adb = await _findAdb();
+    final adb = await findAdb();
     final result = await _runner.run(
       executable: adb,
       arguments: ['-s', deviceId, 'install', '-r', apkPath],

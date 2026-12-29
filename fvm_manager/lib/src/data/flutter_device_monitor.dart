@@ -38,10 +38,9 @@ class FlutterDeviceMonitor {
       await refresh();
       return;
     }
-    await stop();
     final generation = ++_generation;
-    _devices.clear();
-    _hasSnapshot = false;
+    await _reset();
+    if (generation != _generation) return;
     try {
       final process = await _fvmService.startFlutterCommand(
         projectPath: projectPath,
@@ -216,21 +215,29 @@ class FlutterDeviceMonitor {
     await refresh();
   }
 
-  Future<void> stop() async {
+  Future<void> stop() {
     _generation++;
+    return _reset();
+  }
+
+  Future<void> _reset() async {
+    // 先同步解除旧进程的关联，切换到 ADB 再切回来时不可停止新启动的 daemon。
+    final stdout = _stdoutSubscription;
+    final stderr = _stderrSubscription;
     _refreshTimer?.cancel();
     _restartTimer?.cancel();
     _refreshTimer = null;
     _restartTimer = null;
-    await _stdoutSubscription?.cancel();
-    await _stderrSubscription?.cancel();
     _stdoutSubscription = null;
     _stderrSubscription = null;
     _process?.kill();
     _process = null;
     _refreshing = false;
+    _hasSnapshot = false;
     _deviceSnapshotRequestId = null;
     _devices.clear();
+    await stdout?.cancel();
+    await stderr?.cancel();
   }
 
   Future<void> dispose() => stop();

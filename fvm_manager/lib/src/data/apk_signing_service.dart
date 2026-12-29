@@ -363,12 +363,8 @@ class ApkSigningService {
   // ---- File selection helpers ----
 
   Future<String?> pickJksFile() async {
-    final result = await openFile(
-      acceptedTypeGroups: [
-        XTypeGroup(label: 'JKS 密钥库', extensions: ['jks', 'keystore']),
-      ],
-      confirmButtonText: '选择密钥库',
-    );
+    // 密钥库可以没有扩展名，由 apksigner 或 keytool 读取实际内容。
+    final result = await openFile(confirmButtonText: '选择密钥库');
     return result != null ? _normalizePath(result.path) : null;
   }
 

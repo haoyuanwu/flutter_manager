@@ -35,6 +35,8 @@ class PgyerService {
 
   final Dio _dio;
 
+  // The remaining progress is for processing on the server.
+  static const fileSentProgress = 0.8;
   static const _baseUrl = 'https://www.pgyer.com/apiv2';
   static const _uploadEndpoint = '$_baseUrl/app/getCOSToken';
   static const _buildInfoEndpoint = '$_baseUrl/app/buildInfo';
@@ -99,7 +101,9 @@ class PgyerService {
       cancelToken: cancelToken,
       options: Options(headers: {'Content-Type': 'multipart/form-data'}),
       onSendProgress: (sent, total) {
-        if (total > 0) {
+        if (total > 0 && sent >= total) {
+          onProgress?.call(fileSentProgress, '等待服务器响应');
+        } else if (total > 0) {
           final uploadProgress = sent / total;
           onProgress?.call(
             0.1 + uploadProgress * 0.7,
@@ -109,7 +113,7 @@ class PgyerService {
       },
     );
 
-    onProgress?.call(0.8, '等待发布完成');
+    onProgress?.call(fileSentProgress, '等待发布完成');
 
     // Step 3: Poll for build info
     return _pollBuildInfo(
@@ -128,14 +132,14 @@ class PgyerService {
     int maxRetries = 60,
   }) async {
     for (var attempt = 0; attempt < maxRetries; attempt++) {
-      if (cancelToken?.isCancelled == true) {
-        throw DioException(
-          requestOptions: RequestOptions(),
-          type: DioExceptionType.cancel,
-        );
-      }
-
-      await Future<void>.delayed(const Duration(seconds: 3));
+      final delay = Completer<void>();
+      final timer = Timer(const Duration(seconds: 3), delay.complete);
+      await Future.any<void>([
+        delay.future,
+        if (cancelToken != null) cancelToken.whenCancel,
+      ]);
+      timer.cancel();
+      if (cancelToken?.cancelError case final error?) throw error;
 
       final response = await _dio.get<Map<String, dynamic>>(
         _buildInfoEndpoint,
@@ -164,7 +168,7 @@ class PgyerService {
 
       // code == 1247 means still publishing, continue polling
       onProgress?.call(
-        0.8 + (attempt / maxRetries) * 0.15,
+        fileSentProgress + (attempt / maxRetries) * 0.15,
         '发布中... (${attempt + 1}/$maxRetries)',
       );
     }

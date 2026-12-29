@@ -2,8 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:dio/dio.dart' show CancelToken, Dio, InterceptorsWrapper;
 import 'package:flutter_manager/src/data/distribution_service.dart';
+import 'package:flutter_manager/src/data/build_directory_watcher.dart';
 import 'package:flutter_manager/src/data/external_opener.dart';
+import 'package:flutter_manager/src/data/fir_service.dart';
 import 'package:flutter_manager/src/data/apk_signing_service.dart';
 import 'package:flutter_manager/src/data/store_review_credentials.dart';
 import 'package:flutter_manager/src/data/store_review_service.dart';
@@ -139,7 +142,27 @@ class _TestController extends FvmController {
   }
 }
 
+class _VersionRemovalFvm extends FvmService {
+  _VersionRemovalFvm(super.environment);
+
+  String? removedVersion;
+
+  @override
+  Future<void> removeVersion(String version) async {
+    removedVersion = version;
+  }
+
+  @override
+  Future<List<InstalledSdk>> listInstalled() async => [];
+
+  @override
+  Future<String?> globalVersion() async => null;
+}
+
 class _VersionsController extends _TestController {
+  _VersionsController({this.globalVersion = '3.50.0'});
+
+  final String? globalVersion;
   String? openedDirectory;
 
   @override
@@ -160,7 +183,7 @@ class _VersionsController extends _TestController {
   @override
   FvmState build() => FvmState(
     fvmInstalled: true,
-    globalVersion: '3.50.0',
+    globalVersion: globalVersion,
     installed: const [
       InstalledSdk(
         name: '3.50.0',
@@ -183,18 +206,94 @@ class _VersionsController extends _TestController {
   );
 }
 
+class _DeferredFir extends FirService {
+  _DeferredFir() : super(Dio());
+
+  late CancelToken token;
+  late void Function(double, String) report;
+  late Completer<FirUploadResult> response;
+
+  @override
+  Future<FirUploadResult> uploadApp({
+    required String apiToken,
+    required String filePath,
+    required String appName,
+    required String bundleId,
+    required String version,
+    required String build,
+    String? changelog,
+    void Function(double, String)? onProgress,
+    CancelToken? cancelToken,
+  }) {
+    token = cancelToken!;
+    report = onProgress!;
+    response = Completer<FirUploadResult>();
+    return response.future;
+  }
+}
+
 class _CenterArtifacts extends DistributionService {
+  _CenterArtifacts([this.items = const []]);
+
+  List<DistributionArtifact> items;
+  final deleted = <String>[];
+  DistributionArtifact? local;
+
   @override
   Future<List<DistributionArtifact>> scanArtifacts(
     String projectPath, {
     bool deduplicate = true,
-  }) async => [];
+  }) async => items;
+
+  @override
+  Future<DistributionArtifact?> chooseArtifact() async => local;
+
+  @override
+  Future<({int deleted, Map<String, String> failures})> deleteArtifacts(
+    String projectPath,
+    Iterable<DistributionArtifact> files,
+  ) async {
+    deleted.addAll(files.map((file) => file.path));
+    items = items.where((item) => !deleted.contains(item.path)).toList();
+    return (deleted: files.length, failures: <String, String>{});
+  }
+}
+
+class _CenterProjects extends LocalProjectService {
+  _CenterProjects(this.artifacts);
+
+  final _CenterArtifacts artifacts;
+  final cleared = <String>[];
+
+  @override
+  Future<bool> clearBuildDirectory(
+    String projectPath, {
+    String? expectedBuildDirectory,
+  }) async {
+    cleared.add(projectPath);
+    artifacts.items = [];
+    return true;
+  }
+}
+
+class _CenterWatcher extends BuildDirectoryWatcher {
+  void Function()? notify;
+
+  @override
+  void watch(String projectPath, void Function() onChange) => notify = onChange;
+
+  @override
+  void stop() => notify = null;
 }
 
 class _CenterHistory extends BuildHistoryRepository {
+  int loads = 0;
+
   @override
-  Future<BuildHistorySnapshot> load({bool tolerateErrors = true}) async =>
-      const BuildHistorySnapshot();
+  Future<BuildHistorySnapshot> load({bool tolerateErrors = true}) async {
+    loads++;
+    return const BuildHistorySnapshot();
+  }
 }
 
 class _InstallerCenterController extends _TestController {
@@ -1583,6 +1682,330 @@ void main() {
     expect(find.text('offline-1'), findsNothing);
   });
 
+  group('artifact center', () {
+    final copy = DistributionArtifact(
+      path: '/tmp/demo/build/app/outputs/flutter-apk/app-release.apk',
+      name: 'app-release.apk',
+      type: DistributionArtifactType.apk,
+      size: 1024,
+      modified: DateTime(2026),
+    );
+    final apk = DistributionArtifact(
+      path: '/tmp/demo/build/outputs/release/apk/demo.apk',
+      name: 'demo.apk',
+      type: DistributionArtifactType.apk,
+      size: 1024,
+      modified: DateTime(2026, 2),
+      copies: [copy],
+    );
+    final dmg = DistributionArtifact(
+      path: '/tmp/demo/build/mac.dmg',
+      name: 'mac.dmg',
+      type: DistributionArtifactType.dmg,
+      size: 4096,
+      modified: DateTime(2026),
+    );
+    late _CenterArtifacts artifacts;
+    late _CenterProjects projects;
+    late _CenterHistory history;
+    late _CenterWatcher watcher;
+    setUp(() {
+      artifacts = _CenterArtifacts([apk, dmg]);
+      projects = _CenterProjects(artifacts);
+      history = _CenterHistory();
+      watcher = _CenterWatcher();
+    });
+
+    Future<void> openCenter(
+      WidgetTester tester, {
+      double width = 1400,
+      FvmController? controller,
+      Dio? dio,
+      FirService? fir,
+    }) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 900);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            fvmControllerProvider.overrideWith(
+              () => controller ?? _TestController(),
+            ),
+            if (dio != null) dioProvider.overrideWithValue(dio),
+            if (fir != null) firServiceProvider.overrideWithValue(fir),
+            projectRepositoryProvider.overrideWithValue(
+              _MemoryProjectRepository(),
+            ),
+            distributionServiceProvider.overrideWithValue(artifacts),
+            localProjectServiceProvider.overrideWithValue(projects),
+            buildHistoryRepositoryProvider.overrideWithValue(history),
+            buildDirectoryWatcherProvider.overrideWithValue(watcher),
+          ],
+          child: const FvmManagerApp(),
+        ),
+      );
+      await tester.tap(find.text('产物中心'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets(
+      'confirms cancellation independently while fetching upload credentials',
+      (tester) async {
+        final root = Directory.systemTemp.createTempSync('artifact_upload_');
+        addTearDown(() => root.deleteSync(recursive: true));
+        final file = File('${root.path}/app.apk')..writeAsStringSync('test');
+        artifacts.items = [
+          DistributionArtifact(
+            path: file.path,
+            name: 'app.apk',
+            type: DistributionArtifactType.apk,
+            size: 4,
+            modified: DateTime(2026),
+          ),
+        ];
+        final requests = <CancelToken>[];
+        final dio = Dio()
+          ..interceptors.add(
+            InterceptorsWrapper(
+              onRequest: (options, handler) {
+                final token = options.cancelToken!;
+                requests.add(token);
+                token.whenCancel.then((error) => handler.reject(error));
+              },
+            ),
+          );
+        addTearDown(dio.close);
+        final controller = _TestController();
+        await openCenter(tester, controller: controller, dio: dio);
+        controller.updatePgyerConfig(const PgyerConfig(apiKey: 'test-pgyer'));
+        controller.updateFirConfig(
+          const FirConfig(apiToken: 'test-token', bundleId: 'test.app'),
+        );
+
+        Future<void> tap(Finder target) async {
+          await tester.ensureVisible(target);
+          await tester.tap(target);
+          await tester.pumpAndSettle();
+        }
+
+        await tap(find.text('分发上传'));
+        await tap(find.text('上传到蒲公英'));
+        await tap(find.text('上传到 fir.im'));
+        expect(requests, hasLength(2));
+        expect(find.text('取消上传'), findsNWidgets(2));
+        final clear = find.byKey(const ValueKey('distribution-clear-build'));
+        expect(tester.widget<TextButton>(clear).onPressed, isNull);
+        final cancelPgyer = find.byKey(const ValueKey('cancel-upload-蒲公英'));
+        await tap(cancelPgyer);
+        expect(find.text('取消上传到「蒲公英」？'), findsOneWidget);
+        expect(find.text(file.path), findsOneWidget);
+        await tap(find.text('继续上传'));
+        expect(requests.first.isCancelled, isFalse);
+        await tap(cancelPgyer);
+        await tap(find.text('确认取消'));
+        expect(requests.first.isCancelled, isTrue);
+        expect(requests.last.isCancelled, isFalse);
+        expect(find.text('上传到蒲公英'), findsOneWidget);
+        expect(find.text('已取消蒲公英上传'), findsOneWidget);
+        expect(tester.widget<TextButton>(clear).onPressed, isNull);
+        await tap(find.byKey(const ValueKey('cancel-upload-fir.im')));
+        await tap(find.text('确认取消'));
+        expect(requests.last.isCancelled, isTrue);
+        expect(find.text('上传到 fir.im'), findsOneWidget);
+        expect(find.text('已取消 fir.im 上传'), findsOneWidget);
+        expect(tester.widget<TextButton>(clear).onPressed, isNotNull);
+        expect(file.existsSync(), isTrue);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'stops waiting, ignores late results and dismisses a stale prompt',
+      (tester) async {
+        final fir = _DeferredFir();
+        final controller = _TestController();
+        await openCenter(tester, controller: controller, fir: fir);
+        controller.updateFirConfig(
+          const FirConfig(apiToken: 'test-token', bundleId: 'test.app'),
+        );
+        FirUploadResult result(String code) => FirUploadResult(
+          appId: 'test.app',
+          shortUrl: code,
+          downloadUrl: 'https://fir.xcxwo.com/$code',
+          appName: 'demo',
+          version: '1.0.0',
+          build: '1',
+        );
+        Future<void> tap(String text) async {
+          await tester.ensureVisible(find.text(text));
+          await tester.tap(find.text(text));
+          await tester.pumpAndSettle();
+        }
+
+        await tap('分发上传');
+        await tap('上传到 fir.im');
+        final oldRequest = controller.firUpload!;
+        final oldReport = fir.report;
+        final oldResponse = fir.response;
+        fir.report(1, '等待服务器响应');
+        await tester.pumpAndSettle();
+        final clear = find.byKey(const ValueKey('distribution-clear-build'));
+        expect(tester.widget<TextButton>(clear).onPressed, isNull);
+        await tap('停止等待');
+        expect(find.textContaining('无法撤回'), findsOneWidget);
+        await tap('继续等待');
+        expect(fir.token.isCancelled, isFalse);
+        await tap('停止等待');
+        await tap('确认停止');
+        expect(fir.token.isCancelled, isTrue);
+        expect(find.textContaining('已停止等待 fir.im'), findsOneWidget);
+
+        await tap('上传到 fir.im');
+        final retry = controller.firUpload!;
+        fir.report(0.5, '上传中 50%');
+        controller.cancelFirUpload(oldRequest);
+        oldReport(1, '上传完成');
+        oldResponse.complete(result('stale'));
+        await tester.pumpAndSettle();
+        expect(controller.firUpload, same(retry));
+        expect(fir.token.isCancelled, isFalse);
+        expect(find.text('上传中 50%'), findsOneWidget);
+        expect(controller.selectedManagedProject!.fir.shortCode, isEmpty);
+        await tap('取消上传');
+        expect(find.text('确认取消'), findsOneWidget);
+        fir.response.complete(result('new'));
+        await tester.pumpAndSettle();
+        expect(find.text('确认取消'), findsNothing);
+        expect(fir.token.isCancelled, isFalse);
+        expect(controller.firUpload, isNull);
+        expect(controller.selectedManagedProject!.fir.shortCode, 'new');
+        expect(tester.widget<TextButton>(clear).onPressed, isNotNull);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('lists all copies, respects cancel and selects the next row', (
+      tester,
+    ) async {
+      await openCenter(tester);
+      final remove = find.byKey(ValueKey('artifact-delete-${apk.path}'));
+      await tester.tap(remove);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('共 2 个文件'), findsOneWidget);
+      expect(find.textContaining(copy.path), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.textContaining(apk.path),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(artifacts.deleted, isEmpty);
+      await tester.tap(remove);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('确认删除'));
+      await tester.pumpAndSettle();
+      expect(artifacts.deleted, [apk.path, copy.path]);
+      expect(projects.cleared, isEmpty);
+      expect(history.loads, 2);
+      expect(find.text(apk.name), findsNothing);
+      expect(find.text(dmg.path), findsOneWidget);
+      expect(find.text('显示 1 / 1 个产物'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a project switch invalidates an open cleanup confirmation', (
+      tester,
+    ) async {
+      final controller = _LogoListController();
+      await openCenter(tester, controller: controller);
+      await tester.tap(find.text('清理产物'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('「项目 A」'), findsOneWidget);
+      await controller.selectManagedProject('/tmp/project-b');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('确认清理'));
+      await tester.pumpAndSettle();
+      expect(projects.cleared, isEmpty);
+      expect(find.textContaining('请重新确认删除范围'), findsOneWidget);
+    });
+
+    testWidgets(
+      'clears the entire project despite an empty filter and watches the next build',
+      (tester) async {
+        await openCenter(tester, width: 1040);
+        expect(find.byTooltip('删除产物'), findsNWidgets(2));
+        await tester.enterText(find.byType(TextField), 'no-match');
+        await tester.pumpAndSettle();
+        expect(find.text('没有符合当前搜索或筛选条件的产物'), findsOneWidget);
+        await tester.tap(find.text('清理产物'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('整个 build 目录'), findsOneWidget);
+        expect(find.textContaining('所有构建产物和缓存'), findsOneWidget);
+        expect(
+          find.text('/tmp/demo${Platform.pathSeparator}build'),
+          findsOneWidget,
+        );
+        await tester.tap(find.text('取消'));
+        await tester.pumpAndSettle();
+        expect(projects.cleared, isEmpty);
+        await tester.tap(find.text('清理产物'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('确认清理'));
+        await tester.pumpAndSettle();
+        expect(projects.cleared, ['/tmp/demo']);
+        expect(artifacts.deleted, isEmpty);
+        expect(history.loads, 2);
+        expect(find.text('尚未找到最终安装包'), findsOneWidget);
+        expect(
+          tester
+              .widget<TextButton>(
+                find.byKey(const ValueKey('distribution-clear-build')),
+              )
+              .onPressed,
+          isNotNull,
+        );
+        artifacts.items = [dmg];
+        watcher.notify!();
+        await tester.pumpAndSettle();
+        expect(find.text('显示 1 / 1 个产物'), findsOneWidget);
+        expect(find.byTooltip('删除产物'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'manually selected external packages are only removed from the list',
+      (tester) async {
+        artifacts.items = [];
+        artifacts.local = DistributionArtifact(
+          path: '/tmp/external.apk',
+          name: 'external.apk',
+          type: DistributionArtifactType.apk,
+          size: 1024,
+          modified: DateTime(2026),
+        );
+        await openCenter(tester);
+        await tester.tap(find.text('添加本地产物'));
+        await tester.pumpAndSettle();
+        watcher.notify!();
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('从列表移除'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('不会删除本地文件'), findsOneWidget);
+        await tester.tap(find.text('确认移除'));
+        await tester.pumpAndSettle();
+        expect(artifacts.deleted, isEmpty);
+        expect(projects.cleared, isEmpty);
+        expect(find.text('尚未找到最终安装包'), findsOneWidget);
+      },
+    );
+  });
+
   testWidgets('artifact center packages macOS with the chosen architectures', (
     tester,
   ) async {
@@ -2120,6 +2543,54 @@ void main() {
     expect(find.text('当前全局'), findsOneWidget);
     await tester.tap(find.byTooltip('打开 Flutter SDK 目录'));
     expect(controller.openedDirectory, '/tmp/fvm/versions/3.50.0');
+  });
+
+  testWidgets('removing an SDK restores download without a deletion notice', (
+    tester,
+  ) async {
+    final environment = _TestPubEnvironmentService();
+    final fvm = _VersionRemovalFvm(environment);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1200, 900);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          fvmControllerProvider.overrideWith(
+            () => _VersionsController(globalVersion: null),
+          ),
+          fvmServiceProvider.overrideWithValue(fvm),
+          pubEnvironmentServiceProvider.overrideWithValue(environment),
+        ],
+        child: const FvmManagerApp(),
+      ),
+    );
+    await tester.tap(find.text('Flutter 版本'));
+    await tester.pumpAndSettle();
+    final row = find.widgetWithText(ListTile, 'Flutter 3.50.2');
+    expect(
+      find.descendant(of: row, matching: find.text('已安装')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byTooltip('删除此 Flutter 版本'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确认删除'));
+    await tester.pumpAndSettle();
+    expect(fvm.removedVersion, '3.50.0');
+    expect(find.textContaining('已删除'), findsNothing);
+    expect(find.textContaining('正在删除 Flutter'), findsNothing);
+    expect(find.text('已安装'), findsNothing);
+    expect(find.textContaining('目录已被'), findsNothing);
+    final download = find.descendant(of: row, matching: find.text('下载'));
+    expect(download, findsOneWidget);
+    final button = find.ancestor(
+      of: download,
+      matching: find.bySubtype<FilledButton>(),
+    );
+    expect(tester.widget<FilledButton>(button).onPressed, isNotNull);
+    // Let the delayed device check scheduled by refreshInstalled finish.
+    await tester.pump(const Duration(milliseconds: 600));
   });
 
   testWidgets('shows FVM dashboard status', (tester) async {
