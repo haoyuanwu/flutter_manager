@@ -601,7 +601,11 @@ echo '{"variantName":"devDebug","applicationId":"com.example.dev","elements":[{"
         controller.selectProjectBuildMode(ProjectBuildMode.debug);
         await controller.buildManagedProject();
         expect(state().errorMessage, isNull);
-        expect(await trace.readAsLines(), [':app:assembleDebug']);
+        // 刷新项目会异步探测设备。仅排除这条查询，安装、启动或额外的构建仍应失败。
+        final calls = await trace.readAsLines();
+        expect(calls.where((call) => call != 'devices -l'), [
+          ':app:assembleDebug',
+        ]);
         expect((await history.load()).sessions.single.flavors, isEmpty);
       });
     }, skip: Platform.isWindows);

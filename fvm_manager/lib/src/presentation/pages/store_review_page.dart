@@ -1710,10 +1710,16 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
               ),
               const SizedBox(width: AppSpacing.sm),
               Expanded(
-                child: Text(
-                  store.label,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
+                child: Tooltip(
+                  message: store.label,
+                  excludeFromSemantics: true,
+                  child: Text(
+                    store.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
               ),
