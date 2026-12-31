@@ -43,6 +43,8 @@ flutter run -d macos # 或 windows
 
 在应用的「MCP 服务」页展开「Flutter AI Whisper」，可复制安装命令、客户端配置与使用示例。详见 [Flutter AI Whisper 使用指南](docs/FLUTTER_AI_WHISPER.md)。
 
-MCP API v2 还开放构建配置、安装包生成、产物扫描、分发上传、APK 签名安装和项目 / SDK / 环境管理。长操作通过操作 ID 查询结果，见 [MCP 完整功能指南](codex_skills/flutter-manager-mcp/references/full-api.md)。
+MCP API v3 支持构建配置、安装包生成、产物扫描、分发上传、APK 签名安装和项目 / SDK / 环境管理。长操作通过操作 ID 查询结果，见 [MCP 完整功能指南](codex_skills/flutter-manager-mcp/references/full-api.md)。
+
+一键接入、下载 Server 和安装 Skill 时，App 从 GitHub main 检查兼容版本，离线时可用缓存或内置文件。已接入的客户端可通过「复制更新指令」让 AI 先备份再原路径更新，随后重新加载并做只读验证。详见 [MCP 安装和更新](mcp_server/README.md#更新已安装的组件)。
 
 MCP 服务页支持一键复制 Flutter AI Whisper 接入提示词，由 AI 安装独立工具、合并客户端配置并执行只读连接验证。

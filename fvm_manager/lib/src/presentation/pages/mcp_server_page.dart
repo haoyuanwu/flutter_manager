@@ -35,6 +35,8 @@ class _McpServerPageState extends ConsumerState<_McpServerPage> {
   bool _downloadingMcpServer = false;
   bool _downloadingMcpSkill = false;
   bool _copyingAiSetup = false;
+  bool _copyingWhisperSetup = false;
+  String? _updateStatus;
   bool _showToken = false;
   String _configTarget = 'Codex';
 
@@ -93,7 +95,10 @@ class _McpServerPageState extends ConsumerState<_McpServerPage> {
           '$_installedMcpSkillPath${Platform.pathSeparator}references${Platform.pathSeparator}command-guide.md',
         ).existsSync();
     final busy =
-        _copyingAiSetup || _downloadingMcpServer || _downloadingMcpSkill;
+        _copyingAiSetup ||
+        _copyingWhisperSetup ||
+        _downloadingMcpServer ||
+        _downloadingMcpSkill;
     final config = switch (_configTarget) {
       'OpenCode' => _openCodeConfig(serverPath),
       'Crush' => _crushConfig(serverPath),
@@ -331,20 +336,40 @@ class _McpServerPageState extends ConsumerState<_McpServerPage> {
                     ),
                     const SizedBox(height: 8),
                     const Text(
-                      '准备 MCP、Skill 与命令选择指南。复制后粘贴给 AI，完成本机连接并学习何时热重载、热重启或重新运行。',
+                      '接入或安装时，从 GitHub main 获取兼容的 MCP Server 和 Skill。离线时优先使用已校验的缓存或内置版本。',
                     ),
                     const SizedBox(height: 16),
-                    FilledButton.icon(
-                      key: const ValueKey('copy-mcp-ai-setup'),
-                      onPressed: busy ? null : _copyAiSetupInstructions,
-                      icon: _copyingAiSetup
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.copy_all_outlined),
-                      label: Text(_copyingAiSetup ? '正在准备…' : '一键复制接入说明'),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        FilledButton.icon(
+                          key: const ValueKey('copy-mcp-ai-setup'),
+                          onPressed: busy ? null : _copyAiSetupInstructions,
+                          icon: _copyingAiSetup
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.copy_all_outlined),
+                          label: Text(_copyingAiSetup ? '正在检查更新…' : '一键复制接入说明'),
+                        ),
+                        TextButton.icon(
+                          key: const ValueKey('copy-mcp-update'),
+                          onPressed: busy
+                              ? null
+                              : () => _copy(
+                                  mcpUpdateInstructions,
+                                  '更新指令已复制，粘贴给已接入的 AI 工具即可',
+                                ),
+                          icon: const Icon(Icons.update_outlined, size: 18),
+                          label: const Text('复制更新指令'),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 12),
                     Wrap(
@@ -356,9 +381,17 @@ class _McpServerPageState extends ConsumerState<_McpServerPage> {
                         _setupStatus('命令指南', guideReady),
                       ],
                     ),
+                    if (_updateStatus != null) ...[
+                      const SizedBox(height: 8),
+                      SelectableText(
+                        _updateStatus!,
+                        key: const ValueKey('mcp-update-source'),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
                     const SizedBox(height: 8),
                     Text(
-                      '点击时自动启用本机服务。需 Node.js 18+ 和本机 AI 工具；部分客户端配置后需重启。',
+                      '接入会启用本机服务，需 Node.js 18+。已接入的客户端可复制更新指令，让 AI 备份并更新原文件。',
                       style: TextStyle(
                         fontSize: 12,
                         color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -384,11 +417,11 @@ class _McpServerPageState extends ConsumerState<_McpServerPage> {
                   alignment: Alignment.centerLeft,
                   child: FilledButton.icon(
                     key: const ValueKey('copy-whisper-ai-setup'),
-                    onPressed: _copyingAiSetup
+                    onPressed: busy
                         ? null
                         : () => _copyAiSetupInstructions(forWhisper: true),
                     icon: const Icon(Icons.copy_all_outlined),
-                    label: Text(_copyingAiSetup ? '正在准备…' : '一键复制接入提示词'),
+                    label: Text(_copyingWhisperSetup ? '正在检查更新…' : '一键复制接入提示词'),
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -483,7 +516,9 @@ class _McpServerPageState extends ConsumerState<_McpServerPage> {
                     OutlinedButton.icon(
                       onPressed: busy ? null : _downloadMcpServer,
                       icon: const Icon(Icons.download_outlined, size: 18),
-                      label: const Text('下载到指定目录'),
+                      label: Text(
+                        _downloadingMcpServer ? '正在检查更新…' : '下载到指定目录',
+                      ),
                     ),
                     if (serverPath.isNotEmpty)
                       TextButton.icon(
@@ -517,9 +552,9 @@ class _McpServerPageState extends ConsumerState<_McpServerPage> {
                     ),
                   ),
                 const SizedBox(height: 20),
-                const Text(
-                  'Skill',
-                  style: TextStyle(fontWeight: FontWeight.w600),
+                Text(
+                  _downloadingMcpSkill ? 'Skill · 正在检查更新…' : 'Skill',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 8),
                 Wrap(
@@ -634,7 +669,10 @@ class _McpServerPageState extends ConsumerState<_McpServerPage> {
     final projectPath = ref
         .read(fvmControllerProvider)
         .selectedManagedProjectPath;
-    setState(() => _copyingAiSetup = true);
+    setState(() {
+      _copyingAiSetup = !forWhisper;
+      _copyingWhisperSetup = forWhisper;
+    });
     try {
       final home =
           Platform.environment[Platform.isWindows ? 'USERPROFILE' : 'HOME'];
@@ -658,6 +696,7 @@ class _McpServerPageState extends ConsumerState<_McpServerPage> {
       setState(() {
         _installedMcpServerPath = files.serverPath;
         _installedMcpSkillPath = files.skillPath;
+        _updateStatus = _sourceLabel(files.source, files.commit, files.notice);
       });
       if (ref.read(fvmControllerProvider).mcpServerToken.isEmpty) {
         await controller.resetMcpServerToken();
@@ -680,6 +719,7 @@ class _McpServerPageState extends ConsumerState<_McpServerPage> {
                 serverPath: files.serverPath,
               ),
               managerSkillPath: files.skillPath,
+              managerSource: _updateStatus,
             )
           : buildMcpAiSetupInstructions(
               port: state.mcpServerPort,
@@ -687,6 +727,7 @@ class _McpServerPageState extends ConsumerState<_McpServerPage> {
               serverPath: files.serverPath,
               skillPath: files.skillPath,
               operatingSystem: Platform.operatingSystem,
+              source: _updateStatus,
             );
       await _copy(
         text,
@@ -695,7 +736,12 @@ class _McpServerPageState extends ConsumerState<_McpServerPage> {
     } on Object catch (error) {
       if (mounted) _snack('准备接入说明失败：$error');
     } finally {
-      if (mounted) setState(() => _copyingAiSetup = false);
+      if (mounted) {
+        setState(() {
+          _copyingAiSetup = false;
+          _copyingWhisperSetup = false;
+        });
+      }
     }
   }
 
@@ -800,55 +846,14 @@ FLUTTER_MANAGER_TOKEN = "${widget.state.mcpServerToken}"
 
     setState(() => _downloadingMcpSkill = true);
     try {
-      final selectedDirectory = Directory(directory);
-      final selectedName = selectedDirectory.path
-          .split(RegExp(r'[\\/]'))
-          .where((part) => part.isNotEmpty)
-          .lastOrNull;
-      final skillDirectory = selectedName == 'flutter-manager-mcp'
-          ? selectedDirectory
-          : Directory('$directory${Platform.pathSeparator}flutter-manager-mcp');
-      for (final name in McpAiSetupService.skillFiles) {
-        final data = await rootBundle.load(
-          'codex_skills/flutter-manager-mcp/$name',
-        );
-        final file = File(
-          '${skillDirectory.path}${Platform.pathSeparator}'
-          '${name.replaceAll('/', Platform.pathSeparator)}',
-        );
-        await file.parent.create(recursive: true);
-        await file.writeAsBytes(
-          data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
-          flush: true,
-        );
-      }
-      if (forMimo) {
-        final localesDirectory = Directory(
-          '${skillDirectory.path}${Platform.pathSeparator}locales',
-        );
-        await localesDirectory.create(recursive: true);
-        const displayName = 'Flutter Manager MCP';
-        await File(
-          '${localesDirectory.path}${Platform.pathSeparator}zh-CN.json',
-        ).writeAsString(
-          '{"displayName":"$displayName","brief":"通过 MCP 控制本机 Flutter Manager 桌面应用"}',
-          flush: true,
-        );
-        await File(
-          '${localesDirectory.path}${Platform.pathSeparator}en-US.json',
-        ).writeAsString(
-          '{"displayName":"$displayName","brief":"Control the local Flutter Manager app via MCP"}',
-          flush: true,
-        );
-      }
-      await ref
-          .read(pubEnvironmentServiceProvider)
-          .setMcpSkillPath(skillDirectory.path);
-      if (!mounted) return;
-      setState(() => _installedMcpSkillPath = skillDirectory.path);
-      _snack('Skill 已下载，重启 AI 工具后生效');
+      final environment = ref.read(pubEnvironmentServiceProvider);
+      final result = await ref
+          .read(mcpAiSetupServiceProvider)
+          .installSkill(directory, forMimo: forMimo);
+      await environment.setMcpSkillPath(result.path);
+      if (mounted) _installed(result, server: false);
     } on Object catch (error) {
-      if (mounted) _snack('下载 Skill 失败：$error');
+      if (mounted) _snack('安装 Skill 失败：$error');
     } finally {
       if (mounted) setState(() => _downloadingMcpSkill = false);
     }
@@ -860,27 +865,52 @@ FLUTTER_MANAGER_TOKEN = "${widget.state.mcpServerToken}"
 
     setState(() => _downloadingMcpServer = true);
     try {
-      final data = await rootBundle.load(
-        'mcp_server/dist/flutter-manager-mcp.mjs',
-      );
-      final outputPath =
-          '$directory${Platform.pathSeparator}flutter-manager-mcp.mjs';
-      final bytes = data.buffer.asUint8List(
-        data.offsetInBytes,
-        data.lengthInBytes,
-      );
-      await File(outputPath).writeAsBytes(bytes, flush: true);
-      await ref
-          .read(pubEnvironmentServiceProvider)
-          .setMcpServerExecutablePath(outputPath);
-      if (!mounted) return;
-      setState(() => _installedMcpServerPath = outputPath);
-      _snack('MCP Server 已下载，AI 工具配置已更新');
+      final environment = ref.read(pubEnvironmentServiceProvider);
+      final result = await ref
+          .read(mcpAiSetupServiceProvider)
+          .installServer(directory);
+      await environment.setMcpServerExecutablePath(result.path);
+      if (mounted) _installed(result, server: true);
     } on Object catch (error) {
       if (mounted) _snack('下载 MCP Server 失败：$error');
     } finally {
       if (mounted) setState(() => _downloadingMcpServer = false);
     }
+  }
+
+  String _sourceLabel(McpSource source, String? commit, String? notice) {
+    final label = switch (source) {
+      McpSource.github => 'GitHub main',
+      McpSource.cache => '本地缓存',
+      McpSource.bundled => 'App 内置版本',
+    };
+    return [
+      label,
+      if (commit != null) commit.substring(0, 8),
+      ?notice,
+    ].join(' · ');
+  }
+
+  void _installed(McpInstallation result, {required bool server}) {
+    final item = server ? 'MCP Server' : 'Skill';
+    final source = _sourceLabel(
+      result.bundle.source,
+      result.bundle.commit,
+      result.bundle.notice,
+    );
+    final summary = '$item ${result.changed ? '已安装' : '内容一致'}';
+    setState(() {
+      if (server) {
+        _installedMcpServerPath = result.path;
+      } else {
+        _installedMcpSkillPath = result.path;
+      }
+      _updateStatus = [
+        '$summary · $source',
+        if (result.backupPath != null) '原文件备份 · ${result.backupPath}',
+      ].join('\n');
+    });
+    _snack('$summary · $source${result.changed ? '，请在 AI 工具中重新加载' : ''}');
   }
 
   Future<void> _copy(String text, [String message = '已复制']) async {

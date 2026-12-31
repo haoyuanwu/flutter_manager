@@ -32,6 +32,7 @@ import '../data/fvm_service.dart';
 import '../data/local_project_service.dart';
 import '../data/log_service.dart';
 import '../data/mcp_ai_setup_service.dart';
+import '../data/mcp_online_update.dart';
 import '../data/native_android_service.dart';
 import '../data/pgyer_service.dart';
 import '../data/process_runner.dart';
@@ -158,9 +159,21 @@ final flutterProjectCreationServiceProvider =
       ),
     );
 
-final mcpAiSetupServiceProvider = Provider<McpAiSetupService>(
-  (ref) => McpAiSetupService(),
-);
+final mcpAiSetupServiceProvider = Provider<McpAiSetupService>((ref) {
+  final home =
+      Platform.environment[Platform.isWindows ? 'USERPROFILE' : 'HOME'];
+  return McpAiSetupService(
+    online: McpOnlineUpdate(
+      apiVersion: McpCatalog.version,
+      download: McpOnlineUpdate.http(ref.watch(dioProvider)),
+      cacheDirectory: home == null || home.isEmpty
+          ? null
+          : Directory(
+              [home, '.fvm_manager', 'ai_setup'].join(Platform.pathSeparator),
+            ),
+    ),
+  );
+});
 
 final projectIconProvider = FutureProvider.autoDispose.family<String?, String>(
   (ref, projectPath) => ProjectIconService().findIcon(projectPath),
@@ -2976,7 +2989,13 @@ class FvmController extends Notifier<FvmState> {
         final files = await ref
             .read(mcpAiSetupServiceProvider)
             .prepare(directory: parent.path);
-        return {'serverPath': files.serverPath, 'skillPath': files.skillPath};
+        return {
+          'serverPath': files.serverPath,
+          'skillPath': files.skillPath,
+          'source': files.source.name,
+          if (files.commit != null) 'commit': files.commit,
+          if (files.notice != null) 'notice': files.notice,
+        };
       case 'configure_project':
         final selected = _selectedManagedProject!;
         if (args.containsKey('runFlavor') &&

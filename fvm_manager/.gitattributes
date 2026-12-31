@@ -1,0 +1,4 @@
+# The updater compares these bundled assets with the exact GitHub blob bytes.
+codex_skills/flutter-manager-mcp/** text=auto eol=lf
+mcp_server/dist/flutter-manager-mcp.mjs text eol=lf
+mcp_server/update.json text eol=lf

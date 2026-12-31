@@ -1841,6 +1841,17 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('test-only-token'), findsNothing);
       expect(find.text('配置内容'), findsNothing);
+      final update = find.byKey(const ValueKey('copy-mcp-update'));
+      await tester.ensureVisible(update);
+      await tester.tap(update);
+      await tester.pumpAndSettle();
+      expect(copied, contains('scripts/update_flutter_manager.mjs --check'));
+      expect(copied, contains('--apply --commit'));
+      expect(copied, contains('flutter_manager_get_capabilities'));
+      expect(copied, contains('flutter_manager_list_projects'));
+      expect(copied, isNot(contains('test-only-token')));
+      expect(copied, isNot(contains('FLUTTER_MANAGER_TOKEN')));
+      expect(temp.listSync(), isEmpty);
       // Whisper must prepare an authenticated Manager connection on its own.
       await tester.ensureVisible(find.text('Flutter AI Whisper'));
       await tester.tap(find.text('Flutter AI Whisper'));
@@ -1874,6 +1885,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(copied, contains('http://127.0.0.1:18999'));
       expect(copied, contains('test-only-token'));
+      expect(copied, contains('App 内置版本'));
+      expect(find.byKey(const ValueKey('mcp-update-source')), findsOneWidget);
       final configJson = RegExp(
         r'```json\s*([\s\S]*?)```',
       ).firstMatch(copied!)!.group(1)!;

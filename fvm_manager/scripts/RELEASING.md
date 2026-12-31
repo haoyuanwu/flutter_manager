@@ -2,6 +2,8 @@
 
 日常发版不再重复本地和 CI 的完整验证。默认由 GitHub Actions 统一执行一次测试、Release 构建、Apple Silicon DMG 打包、签名校验、上传和附件下载校验。
 
+只更新已登记的 Skill 指南或兼容的 MCP Server 时可独立更新 `main`，无需创建桌面版标签。Server 变更按 [MCP 同步步骤](../mcp_server/README.md#2-开发时同步-server-和-skill) 执行，`npm run bundle` 会自动生成 `mcp_server/update.json`，与单文件 Server 一起提交。App 代码或接口变化仍按下方流程发版。
+
 ## 使用方法
 
 1. 在 `main` 上完成代码修改，检查差异后，显式 `git add` 要发布的代码和测试文件。脚本不自动暂存整个工作区；被全局规则忽略的新增测试需要 `git add -f`。

@@ -5,6 +5,7 @@ String buildFlutterWhisperSetupPrompt({
   String? projectPath,
   String? managerConfig,
   String? managerSkillPath,
+  String? managerSource,
 }) {
   final target = projectPath?.trim();
   final targetDescription = target == null || target.isEmpty
@@ -17,6 +18,7 @@ String buildFlutterWhisperSetupPrompt({
 $managerConfig
 ```
 Skill 源目录（JSON 字符串）：${jsonEncode(managerSkillPath)}
+文件来源：${managerSource ?? 'App 内置版本'}。缓存或内置版本不代表已确认线上最新，不用离线回退版本覆盖已有兼容安装。
 读取该目录的 SKILL.md、references/command-guide.md 和 scripts/call_flutter_manager.py；按客户端能力安装或复用整个 Skill 目录，保留已有内容备份，不把 Token 写入 Skill。此提示词已明确授权下面的目标 Debug 启动；Skill 中“仅配置时不启动”的默认规则不适用于本次端到端接入。''';
   return '''请直接在当前 AI 客户端完成 Flutter AI Whisper（flutter_ai_whisper）安装、配置、加载、目标 Debug 应用连接和只读状态验证，直到可使用；不要只给操作建议或停在安装成功。
 官方包文档：https://pub.dev/packages/flutter_ai_whisper

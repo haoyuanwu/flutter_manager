@@ -9,6 +9,7 @@ import 'package:flutter_manager/src/data/build_history_repository.dart';
 import 'package:flutter_manager/src/data/flutter_command_service.dart';
 import 'package:flutter_manager/src/data/flutter_project_creation_service.dart';
 import 'package:flutter_manager/src/data/fvm_service.dart';
+import 'package:flutter_manager/src/data/mcp_ai_setup_service.dart';
 import 'package:flutter_manager/src/data/process_runner.dart';
 import 'package:flutter_manager/src/data/project_repository.dart';
 import 'package:flutter_manager/src/data/pub_environment_service.dart';
@@ -325,6 +326,7 @@ void main() {
     container = ProviderContainer(
       overrides: [
         fvmControllerProvider.overrideWith(() => controller),
+        mcpAiSetupServiceProvider.overrideWithValue(McpAiSetupService()),
         packageInfoProvider.overrideWith(
           (_) async =>
               delayedVersion ??
@@ -1296,6 +1298,7 @@ try {
         'parentDirectory': storage.path,
       });
       expect(bundle['status'], 'success', reason: bundle.toString());
+      expect(bundle['result']['source'], 'bundled');
       expect(await previous.readAsString(), 'keep this');
       expect(
         await File(bundle['result']['serverPath'] as String).exists(),

@@ -58,6 +58,23 @@ test("bundle, TypeScript output, App asset and Skill agree on every schema", asy
   }
 });
 
+test("Skill examples pass through the stdio server with the documented arguments", async t => {
+  const guide = await readFile(new URL("../../codex_skills/flutter-manager-mcp/references/command-guide.md", import.meta.url), "utf8");
+  const {call, requests} = await fixture(t);
+  const examples = guide.matchAll(/\|\s*`(\w+)`\s*\|\s*`(\{[^`\n]*\})`\s*\|/g);
+  const covered = new Set();
+  for (const [, name, json] of examples) {
+    const args = JSON.parse(json);
+    await call(name, args);
+    assert.equal(requests.at(-1).path, "/tools/" + name);
+    assert.deepEqual(requests.at(-1).args, args, name);
+    covered.add(name);
+  }
+  for (const name of ["build", "upload_pgyer", "upload_fir", "upload_local_apk", "get_operation", "cancel_upload"]) {
+    assert.ok(covered.has(name), "Missing callable Skill example for " + name);
+  }
+});
+
 test("authenticated bridge forwards approved read, build, runtime and distribution arguments", async t => {
   const {call, requests} = await fixture(t);
   for (const [name, args] of [

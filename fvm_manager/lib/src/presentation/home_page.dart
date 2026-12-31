@@ -26,6 +26,7 @@ import '../data/store_review_credentials.dart';
 import '../data/external_opener.dart';
 import '../data/local_project_service.dart';
 import '../data/mcp_ai_setup_service.dart';
+import '../data/mcp_online_update.dart';
 import '../data/pub_environment_service.dart';
 import 'confirm_dialog.dart';
 import 'create_project_dialog.dart';

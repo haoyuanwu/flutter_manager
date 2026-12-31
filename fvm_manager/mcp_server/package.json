@@ -8,6 +8,7 @@
     "build": "tsc && node write_catalog.mjs",
     "test": "node --test test/*.test.mjs",
     "bundle": "esbuild src/index.ts --bundle --platform=node --target=node18 --outfile=dist/flutter-manager-mcp.mjs --format=esm",
+    "postbundle": "node write_update_info.mjs",
     "start": "node dist/flutter-manager-mcp.mjs",
     "dev": "tsx src/index.ts"
   },
