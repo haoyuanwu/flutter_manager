@@ -67,6 +67,13 @@ class StoreReviewCredentials {
     return _profiles[scope] ?? _track(scope, _readProfile(scope));
   }
 
+  /// MCP queries must never prompt, migrate legacy credentials or write them.
+  /// Reuse an already authorized profile, without populating the UI's cache.
+  Future<StoreCredentialProfile> readOnly(String scope) {
+    if (_keychain == null) return _readSeparateEntries(scope);
+    return _profiles[scope] ?? _readProfile(scope, migrate: false);
+  }
+
   // Share each project's in-flight read and last successful result with both
   // pages. Failed reads are only retried by an explicit provider invalidation.
   Future<StoreCredentialProfile> _track(
@@ -116,7 +123,10 @@ class StoreReviewCredentials {
     return StoreCredentialProfile(result, pending: pending);
   }
 
-  Future<StoreCredentialProfile> _readProfile(String scope) async {
+  Future<StoreCredentialProfile> _readProfile(
+    String scope, {
+    bool migrate = true,
+  }) async {
     final Uint8List? data;
     try {
       data = await _keychain!.read(_profileKey(scope));
@@ -126,7 +136,7 @@ class StoreReviewCredentials {
     }
     if (data != null) return _decodeProfile(data);
     final legacy = await _readSeparateEntries(scope);
-    if (legacy.isNotEmpty && legacy.pending.isEmpty) {
+    if (migrate && legacy.isNotEmpty && legacy.pending.isEmpty) {
       await _writeProfile(scope, legacy, migrating: true);
     }
     return legacy;

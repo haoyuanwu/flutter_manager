@@ -1,12 +1,6 @@
-import 'mcp_operations.dart';
-import '../data/log_service.dart';
-import '../domain/project_creation_options.dart';
 import 'dart:async';
 import 'dart:convert';
-import '../data/signing_preferences.dart';
 import 'dart:io';
-import '../data/startup_log.dart';
-import '../data/build_notification_service.dart';
 
 import 'package:archive/archive_io.dart';
 import 'package:desktop_multi_window/desktop_multi_window.dart'
@@ -14,48 +8,65 @@ import 'package:desktop_multi_window/desktop_multi_window.dart'
 import 'package:dio/dio.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart' show compute, mapEquals;
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:pub_semver/pub_semver.dart';
 
-import '../data/flutter_release_service.dart';
-import '../data/fvm_service.dart';
-import '../data/flutter_project_creation_service.dart';
-import '../data/pub_package_service.dart';
-import '../data/project_dependency_service.dart';
-import '../domain/project_dependency.dart';
-import '../data/flutter_startup_lock_service.dart';
+import '../data/apk_install_service.dart';
+import '../data/apk_signing_service.dart';
+import '../data/build_directory_watcher.dart';
+import '../data/build_history_repository.dart';
+import '../data/build_notification_service.dart';
+import '../data/custom_command_parser.dart';
+import '../data/distribution_service.dart';
+import '../data/environment_diagnostics_service.dart';
+import '../data/external_opener.dart';
+import '../data/fir_service.dart';
 import '../data/flutter_command_service.dart';
 import '../data/flutter_device_monitor.dart';
-import '../data/environment_diagnostics_service.dart';
-import '../data/distribution_service.dart';
-import '../data/external_opener.dart';
-import '../data/store_review_credentials.dart';
-import '../data/store_review_service.dart';
-import '../data/pgyer_service.dart';
-import '../data/fir_service.dart';
-import '../data/custom_command_parser.dart';
-import '../data/build_history_repository.dart';
+import '../data/flutter_project_creation_service.dart';
+import '../data/flutter_release_service.dart';
+import '../data/flutter_startup_lock_service.dart';
+import '../data/fvm_service.dart';
 import '../data/local_project_service.dart';
-import '../data/native_android_service.dart';
-import '../data/project_icon_service.dart';
+import '../data/log_service.dart';
 import '../data/mcp_ai_setup_service.dart';
+import '../data/native_android_service.dart';
+import '../data/pgyer_service.dart';
+import '../data/process_runner.dart';
+import '../data/project_dependency_service.dart';
+import '../data/project_icon_service.dart';
 import '../data/project_repository.dart';
 import '../data/pub_environment_service.dart';
-import '../data/process_runner.dart';
-import '../domain/models.dart';
-import '../domain/build_history_models.dart';
-import '../domain/project_models.dart';
-import 'console_window_service.dart';
-import 'mcp_control_server.dart';
-import 'status_menu_service.dart';
-import '../data/apk_signing_service.dart';
-import '../data/apk_install_service.dart';
-import '../data/build_directory_watcher.dart';
+import '../data/pub_package_service.dart';
 import '../data/signing_info_service.dart';
+import '../data/signing_preferences.dart';
+import '../data/startup_log.dart';
+import '../data/store_review_artifacts.dart';
+import '../data/store_review_credentials.dart';
+import '../data/store_review_service.dart';
+import '../domain/build_history_models.dart';
+import '../domain/models.dart';
+import '../domain/project_creation_options.dart';
+import '../domain/project_dependency.dart';
+import '../domain/project_models.dart';
+import 'console_search.dart' show findConsoleMatches;
+import 'console_window_service.dart';
+import 'mcp_catalog.dart';
+import 'mcp_control_server.dart';
+import 'mcp_operations.dart';
+import 'status_menu_service.dart';
+import 'theme/theme_controller.dart';
 
 part 'local_distribution.dart';
+part 'mcp_queries.dart';
+part 'mcp_store_queries.dart';
+part 'mcp_distribution.dart';
+
+final logHistoryStoreProvider = Provider<LogHistoryStore>(
+  (ref) => LogHistoryStore(),
+);
 
 final dioProvider = Provider<Dio>(
   (ref) => Dio(
@@ -640,7 +651,10 @@ class FvmController extends Notifier<FvmState> {
     }
   }
 
-  Future<void> _refreshReleaseMetadata({bool showNotice = false}) async {
+  Future<void> _refreshReleaseMetadata({
+    bool showNotice = false,
+    bool rethrowErrors = false,
+  }) async {
     try {
       final results = await Future.wait<Object?>([
         ref.read(releaseServiceProvider).fetchReleases(),
@@ -658,6 +672,7 @@ class FvmController extends Notifier<FvmState> {
       _syncUpdateState(showNotice: showNotice);
       _publishStatusMenu();
     } catch (_) {
+      if (rethrowErrors) rethrow;
       // 网络版本信息不应该阻塞首次启动；失败后用户刷新或下次启动再试。
     }
   }
@@ -733,21 +748,26 @@ class FvmController extends Notifier<FvmState> {
     }
   }
 
-  Future<void> selectLocalFvmDirectory({bool chooseFile = false}) async {
+  Future<void> selectLocalFvmDirectory({
+    bool chooseFile = false,
+    String? localPath,
+  }) async {
     try {
-      final directory = chooseFile
-          ? (await openFile(
-              confirmButtonText: '选择 fvm 程序',
-              acceptedTypeGroups: [
-                if (Platform.isWindows)
-                  const XTypeGroup(
-                    label: 'FVM 可执行文件',
-                    extensions: ['exe', 'bat', 'cmd'],
-                  ),
-                const XTypeGroup(label: '全部文件'),
-              ],
-            ))?.path
-          : await getDirectoryPath(confirmButtonText: '使用此文件夹');
+      final directory =
+          localPath ??
+          (chooseFile
+              ? (await openFile(
+                  confirmButtonText: '选择 fvm 程序',
+                  acceptedTypeGroups: [
+                    if (Platform.isWindows)
+                      const XTypeGroup(
+                        label: 'FVM 可执行文件',
+                        extensions: ['exe', 'bat', 'cmd'],
+                      ),
+                    const XTypeGroup(label: '全部文件'),
+                  ],
+                ))?.path
+              : await getDirectoryPath(confirmButtonText: '使用此文件夹'));
       if (directory == null) return;
       state = state.copyWith(
         loading: true,
@@ -852,7 +872,16 @@ class FvmController extends Notifier<FvmState> {
     }
   }
 
-  void cancelDownload() => ref.read(releaseServiceProvider).cancel();
+  void cancelDownload() {
+    final service = ref.read(releaseServiceProvider);
+    if (_mcpDownloadingVersion != null &&
+        _mcpDownloadingVersion == state.activeVersion &&
+        service.cancellable &&
+        state.downloadProgress < .9) {
+      _mcpOperations.requestCancellation('sdk_action', null);
+    }
+    service.cancel();
+  }
 
   Future<void> installRequiredFlutterVersion([String? requestedVersion]) async {
     if (!_ensureFvmReady('安装 Flutter SDK') || state.activeVersion != null) {
@@ -1103,10 +1132,13 @@ class FvmController extends Notifier<FvmState> {
     _syncDeviceSource();
   }
 
-  Future<void> relocateManagedProject(FlutterProject missingProject) async {
+  Future<void> relocateManagedProject(
+    FlutterProject missingProject, {
+    String? newPath,
+  }) async {
     try {
       final service = ref.read(localProjectServiceProvider);
-      final path = await service.chooseDirectory();
+      final path = newPath ?? await service.chooseDirectory();
       if (path == null) return;
       final inspected = await service.inspectProject(path);
       if (inspected.isNativeAndroid != missingProject.isNativeAndroid) {
@@ -1566,9 +1598,12 @@ class FvmController extends Notifier<FvmState> {
     }
   }
 
-  Future<void> buildManagedProject() {
+  Future<void> buildManagedProject({bool viaMcp = false}) {
     final project = _selectedManagedProject;
     if (project == null) return Future.value();
+    // MCP builds never inherit desktop cleanup or automatic distribution.
+    final cleanFirst = !viaMcp && state.cleanBeforeBuild;
+    final autoUpload = !viaMcp && project.bugly.enabled;
     if (project.isNativeAndroid) {
       try {
         final variants = AndroidVariant.selected(
@@ -1579,7 +1614,7 @@ class FvmController extends Notifier<FvmState> {
         final target = state.projectBuildTarget;
         return _runProjectCommands(
           [
-            if (state.cleanBeforeBuild) AndroidVariant.clean(project),
+            if (cleanFirst) AndroidVariant.clean(project),
             for (final variant in variants) variant.task(project, target),
           ],
           label: variants.length > 1
@@ -1616,16 +1651,16 @@ class FvmController extends Notifier<FvmState> {
       }
       return arguments;
     }).toList();
-    if (project.bugly.enabled) {
+    if (autoUpload) {
       final validationError = _validateBuglyBuild(project, flavors);
       if (validationError != null) {
         state = state.copyWith(errorMessage: validationError);
         return Future.value();
       }
     }
-    final prefixCount = state.cleanBeforeBuild ? 2 : 0;
+    final prefixCount = cleanFirst ? 2 : 0;
     final workflow = <List<String>>[
-      if (state.cleanBeforeBuild) ...[
+      if (cleanFirst) ...[
         const ['clean'],
         const ['pub', 'get'],
       ],
@@ -1635,7 +1670,8 @@ class FvmController extends Notifier<FvmState> {
       workflow,
       label: flavors.length > 1 ? '批量构建 ${flavors.length} 个渠道' : '构建 $target',
       taskKind: 'build',
-      afterEach: project.bugly.enabled
+      preserveOutputs: viaMcp,
+      afterEach: autoUpload
           ? (index) async {
               if (index >= prefixCount) {
                 await _uploadBuglySymbols(
@@ -1813,11 +1849,17 @@ class FvmController extends Notifier<FvmState> {
     String taskId,
     String projectPath,
     BuildArtifactNaming naming,
-    DateTime startedAt,
-  ) async {
+    DateTime startedAt, {
+    bool preserveOutputs = false,
+  }) async {
     final paths = await ref
         .read(distributionServiceProvider)
-        .publishBuildArtifacts(projectPath, naming, startedAt);
+        .publishBuildArtifacts(
+          projectPath,
+          naming,
+          startedAt,
+          preserveOutputs: preserveOutputs,
+        );
     for (final path in paths) {
       _appendCommandLog(taskId, '\n[版本化分发包] $path\n');
     }
@@ -1837,6 +1879,7 @@ class FvmController extends Notifier<FvmState> {
     String? runDeviceId,
     String? runDeviceName,
     bool useGradle = false,
+    bool preserveOutputs = false,
     AndroidVariant? runVariant,
     List<String>? buildFlavors,
   }) async {
@@ -1967,6 +2010,7 @@ class FvmController extends Notifier<FvmState> {
             path,
             naming,
             buildStartedAt,
+            preserveOutputs: preserveOutputs,
           );
         }
         if (afterEach != null) await afterEach(index);
@@ -1993,6 +2037,7 @@ class FvmController extends Notifier<FvmState> {
       if (rethrowErrors) rethrow;
     } finally {
       if (buildSession != null) {
+        if (stoppedByUser) _mcpOperations.requestCancellation('build', path);
         await _completeBuildSession(
           buildSession,
           stoppedByUser: stoppedByUser,
@@ -2666,7 +2711,17 @@ class FvmController extends Notifier<FvmState> {
     }
   }
 
+  // Keep Riverpod's protected members inside the notifier. Query extensions
+  // only need to read the current snapshot and the existing services.
+  Ref get _mcpRef => ref;
+  FvmState get _mcpState => state;
+  late final _mcpCatalog = McpCatalog.load();
   final _mcpOperations = McpOperations();
+  final _mcpRunDevices = <String, String>{};
+  String? _mcpDownloadingVersion;
+  bool _mcpCreatingProject = false;
+  Map<String, dynamic>? _mcpSigningProgress;
+  bool _mcpSelectingProject = false;
 
   String _mcpRequired(Map<String, dynamic> args, String key) {
     final value = args[key];
@@ -2723,10 +2778,11 @@ class FvmController extends Notifier<FvmState> {
         (key, v) => MapEntry(
           key.toString(),
           RegExp(
-                'token|password|apiKey|appKey',
-                caseSensitive: false,
-              ).hasMatch(key.toString())
-              ? (v is String && v.isNotEmpty ? '[configured]' : '')
+                    'token|password|apiKey|appKey',
+                    caseSensitive: false,
+                  ).hasMatch(key.toString()) &&
+                  v is String
+              ? (v.isNotEmpty ? '[configured]' : '')
               : _mcpRedact(v),
         ),
       );
@@ -2743,229 +2799,263 @@ class FvmController extends Notifier<FvmState> {
   }
 
   Map<String, dynamic> _mcpProgress() => {
-    'statusMessage': _mcpRedact(state.statusMessage),
-    'pgyer': {
-      'progress': state.pgyerUploadProgress,
-      'phase': state.pgyerUploadPhase,
-      'url': state.pgyerUploadResult,
-    },
-    'fir': {
-      'progress': state.firUploadProgress,
-      'phase': state.firUploadPhase,
-      'url': state.firUploadResult,
-    },
+    if (_mcpSigningProgress != null) 'signing': _mcpSigningProgress,
+    'statusMessage': state.statusMessage,
+    ..._mcpUploads(),
     'downloadProgress': state.downloadProgress,
+    'downloadPhase': state.downloadPhase,
   };
 
   Future<Map<String, dynamic>> _handleExtendedMcp(
     String tool,
     Map<String, dynamic> args,
   ) async {
-    if (tool == 'sdk_action' && args['action'] == 'cancel_download') {
-      cancelDownload();
-      _mcpOperations.requestCancellation('sdk_action', null);
-      return {'cancelRequested': true};
-    }
-    _mcpRememberSecrets(args);
-    for (final project in state.managedProjects) {
-      _mcpRememberSecrets(project.toMap());
-    }
     if (tool == 'get_capabilities') {
+      final catalog = await _mcpCatalog;
       return {
-        'apiVersion': 2,
+        'apiVersion': McpCatalog.version,
         'platform': Platform.operatingSystem,
-        'commands': [
-          ...mcpExtendedCommands,
-          'list_projects',
-          'get_current_project',
-          'select_project',
-          'list_devices',
-          'pub_get',
-          'clean',
-          'devtools',
-          'hot_reload',
-          'hot_restart',
-          'list_running_projects',
-          'wait_for_runtime_change',
-          'build',
-          'run',
-          'rerun',
-          'stop',
-          'read_console',
-          'get_runtime_status',
-        ],
+        'commands': catalog.commands,
+        'actions': catalog.actions,
+        'operationCommands': [...mcpBackgroundQueries, ...mcpMutationCommands],
         'packaging': {'macos': Platform.isMacOS, 'windows': Platform.isWindows},
+        'stores': ReviewStore.values.map((s) => s.name).toList(),
+        'restrictions': {
+          'storeReadOnly': true,
+          'deletion': false,
+          'overwrite': false,
+          'credentialWrites': false,
+          'customCommands': false,
+        },
       };
     }
     if (tool == 'get_operation') {
       final job = _mcpOperations.get(_mcpRequired(args, 'operationId'));
       return {
         ...job,
-        if (job['status'] == 'running') 'progress': _mcpProgress(),
+        if (job['status'] == 'running' && job['readOnly'] != true)
+          'progress': _mcpProgress(),
       };
     }
     if (tool == 'list_operations') return {'operations': _mcpOperations.list()};
-    if (tool == 'get_environment') {
-      return {
-        'fvmInstalled': state.fvmInstalled,
-        'fvmVersion': state.fvmVersion,
-        'globalVersion': state.globalVersion,
-        'mirrorId': state.mirrorId,
-        'settings': {
-          'autoOpenConsoleWindow': state.autoOpenConsoleWindow,
-          'showMainWindowConsole': state.showMainWindowConsole,
-          'showConsoleQuickCommands': state.showConsoleQuickCommands,
-          'buildOpensConsoleWindow': state.buildOpensConsoleWindow,
-        },
-        'installed': state.installed
-            .map(
-              (s) => {
-                'name': s.name,
-                'flutterVersion': s.flutterVersion,
-                'directory': s.directory,
-              },
-            )
-            .toList(),
-        'releases': state.releases.map((r) => {'version': r.version}).toList(),
-      };
-    }
-    if (tool == 'list_android_devices') {
-      final devices = await ref.read(apkInstallServiceProvider).listDevices();
-      return {
-        'devices': devices
-            .map((d) => {'id': d.id, 'status': d.status, 'model': d.model})
-            .toList(),
-      };
-    }
-    if (tool == 'get_project_config' ||
-        tool == 'scan_artifacts' ||
-        tool == 'build_history') {
-      final path = await _mcpProjectPath(args);
-      final project = state.managedProjects.firstWhere((p) => p.path == path);
-      if (tool == 'get_project_config') {
-        return {
-          'project': _mcpRedact({
-            ...project.toMap(),
-            'customCommandCode': project.customCommandCode.isEmpty
-                ? ''
-                : '[configured]',
-          }),
-        };
+    if (tool == 'cancel_operation') {
+      final id = _mcpRequired(args, 'operationId');
+      final job = _mcpOperations.get(id);
+      if (job['status'] != 'running' ||
+          job['readOnly'] == true ||
+          job['cancelRequested'] == true) {
+        throw StateError('该操作不可取消');
       }
-      if (tool == 'scan_artifacts') {
-        final artifacts = await ref
-            .read(distributionServiceProvider)
-            .scanArtifacts(path);
-        return {
-          'artifacts': artifacts
-              .map(
-                (a) => {
-                  'path': a.path,
-                  'name': a.name,
-                  'type': a.type.name,
-                  'size': a.size,
-                  'modified': a.modified.toIso8601String(),
-                },
-              )
-              .toList(),
-        };
+      switch (job['action']) {
+        case 'build':
+          final taskId = _taskId('build', job['projectPath'] as String);
+          if (!_activeCommandTasks.containsKey(taskId) ||
+              _stoppingCommandTasks.contains(taskId)) {
+            throw StateError('当前没有可以停止的构建任务');
+          }
+          await stopProjectCommand(taskId);
+        case 'create_project':
+          if (!_mcpCreatingProject) throw StateError('项目未开始创建或已创建完成');
+          final request = ref
+              .read(flutterProjectCreationServiceProvider)
+              .cancel();
+          _mcpOperations.requestCancellation('create_project', null);
+          await request;
+        case 'sdk_action':
+          _cancelMcpDownload();
+        case 'upload_pgyer':
+        case 'upload_fir':
+        case 'upload_local_apk':
+          return _cancelMcpUpload(id);
+        default:
+          throw StateError('该操作不可取消');
       }
-      final history = await ref.read(buildHistoryRepositoryProvider).load();
-      return {
-        'sessions': history
-            .sessionsForProject(path)
-            .map((s) => _mcpRedact(s.toMap()))
-            .toList(),
-        'artifacts': history.artifacts
-            .where((a) => a.projectPath == path)
-            .map((a) => a.toMap())
-            .toList(),
-      };
+      return {'operationId': id, 'cancelRequested': true};
     }
-    if (state.loading ||
-        _activeCommandTasks.keys.any((id) => !id.startsWith('run::'))) {
+    if (tool == 'cancel_upload') {
+      final id = _mcpRequired(args, 'operationId');
+      return _cancelMcpUpload(id);
+    }
+    if (tool == 'sdk_action' && args['action'] == 'cancel_download') {
+      _cancelMcpDownload();
+      return {'cancelRequested': true};
+    }
+    final readOnly = mcpBackgroundQueries.contains(tool);
+    if (!readOnly && !mcpMutationCommands.contains(tool)) {
+      return _mcpQuery(tool, args);
+    }
+    if (!readOnly &&
+        (_mcpSelectingProject ||
+            state.loading ||
+            _activeCommandTasks.keys.any((id) => !id.startsWith('run::')))) {
       throw StateError('已有构建或维护任务执行中，请等待完成');
     }
-    final projectPath =
-        args['projectPath'] as String? ?? state.selectedManagedProjectPath;
-    return _mcpOperations.start(tool, projectPath, () async {
-      state = state.copyWith(errorMessage: null);
-      final result = await _executeExtendedMcp(tool, args);
-      if (state.errorMessage != null) {
-        throw StateError(_mcpSafeError(state.errorMessage!));
-      }
-      return (_mcpRedact(result) as Map).cast<String, dynamic>();
-    }, describeError: _mcpSafeError);
+    // Snapshot the target before the queued callback. Store and standalone
+    // accounts must never inherit the current project's selection.
+    final usesSelection =
+        const {
+          'configure_project',
+          'build',
+          'package_macos',
+          'package_windows',
+          'upload_pgyer',
+          'upload_fir',
+          'upload_bugly',
+          'project_action',
+          'file_action',
+          'console_action',
+          'dependencies',
+        }.contains(tool) &&
+        !(tool == 'file_action' && args['action'] == 'reveal');
+    final path =
+        args['projectPath'] as String? ??
+        (usesSelection ? state.selectedManagedProjectPath : null);
+    if (usesSelection && path == null) throw StateError('请先选择项目');
+    if (tool == 'project_action' &&
+        {'add', 'relocate'}.contains(args['action'])) {
+      _mcpRequired(args, 'projectPath');
+    }
+    final input = {...args, if (usesSelection) 'projectPath': path};
+    return _mcpOperations.start(
+      tool,
+      path,
+      () async {
+        final Map<String, dynamic> result;
+        if (readOnly) {
+          result = await _mcpQuery(tool, input);
+        } else {
+          state = state.copyWith(errorMessage: null);
+          result = await _executeExtendedMcp(tool, input);
+          if (state.errorMessage != null) {
+            throw StateError(_mcpSafeError(state.errorMessage!));
+          }
+        }
+        return (_mcpRedact(result) as Map).cast<String, dynamic>();
+      },
+      readOnly: readOnly,
+      describeError: _mcpSafeError,
+    );
+  }
+
+  Map<String, dynamic> _cancelMcpUpload(String id) {
+    final sent = _mcpOperations.cancelUpload(id);
+    return {
+      'operationId': id,
+      'cancelRequested': true,
+      'fileSent': sent,
+      'message': sent ? '已停止等待，请在平台确认处理结果' : '已请求取消上传',
+    };
+  }
+
+  void _cancelMcpDownload() {
+    if (_mcpDownloadingVersion == null ||
+        state.activeVersion != _mcpDownloadingVersion ||
+        state.downloadProgress >= .9 ||
+        !ref.read(releaseServiceProvider).cancellable) {
+      throw StateError('没有可取消的 SDK 下载');
+    }
+    cancelDownload();
   }
 
   Future<Map<String, dynamic>> _executeExtendedMcp(
     String tool,
     Map<String, dynamic> args,
   ) async {
-    const global = {
-      'sdk_action',
-      'environment_action',
-      'settings',
-      'create_project',
-      'parse_log',
-      'sign_apk',
-      'signing_info',
-      'install_apk',
-    };
-    if (!global.contains(tool) &&
-        !(tool == 'project_action' && args['action'] == 'add')) {
+    if (args.containsKey('projectPath') &&
+        !(tool == 'project_action' &&
+            {'add', 'relocate'}.contains(args['action'])) &&
+        !(tool == 'file_action' && args['action'] == 'reveal')) {
       await _selectMcpProject(args);
     }
     switch (tool) {
+      case 'export_mcp_bundle':
+        final parent = Directory(_mcpRequired(args, 'parentDirectory'));
+        if (!parent.isAbsolute || !await parent.exists()) {
+          throw ArgumentError('请选择现有目录的绝对路径');
+        }
+        final files = await ref
+            .read(mcpAiSetupServiceProvider)
+            .prepare(directory: parent.path);
+        return {'serverPath': files.serverPath, 'skillPath': files.skillPath};
       case 'configure_project':
+        final selected = _selectedManagedProject!;
+        if (args.containsKey('runFlavor') &&
+            (!selected.isNativeAndroid ||
+                !selected.androidFlavors.contains(args['runFlavor']))) {
+          throw ArgumentError('请指定项目中已有的原生安卓运行渠道');
+        }
+        if (args.containsKey('runMode') &&
+            selectedTaskActive('run') &&
+            args['runMode'] !=
+                (ref.read(projectRunModesProvider)[selected.path] ??
+                        ProjectRunMode.debug)
+                    .name) {
+          throw StateError('运行期间不能切换运行模式');
+        }
+        final pgyer = _mcpMap(args['pgyer']);
+        final fir = _mcpMap(args['fir']);
+        final bugly = _mcpMap(args['bugly']);
+        if (pgyer['installType'] == 'password' &&
+            selected.pgyer.installPassword.isEmpty) {
+          throw StateError('请先在 App 中设置安装密码');
+        }
+        final deviceId = args['deviceId'] as String?;
+        if (deviceId != null && deviceId.trim().isEmpty) {
+          throw ArgumentError('设备 ID 不能为空');
+        }
         _applyMcpBuildOptions(args);
+        if (args.containsKey('runFlavor')) {
+          selectAndroidRunFlavor(args['runFlavor'] as String);
+        }
         if (args.containsKey('deviceId')) {
-          selectDevice(args['deviceId'] as String?);
+          selectDevice(deviceId);
+          if (deviceId == null) {
+            _mcpRunDevices.remove(selected.path);
+          } else {
+            _mcpRunDevices[selected.path] = deviceId;
+          }
         }
         if (args.containsKey('runMode')) {
-          selectProjectRunMode(
-            _mcpEnum(ProjectRunMode.values, args['runMode'], 'runMode'),
-          );
+          ref
+              .read(projectRunModesProvider.notifier)
+              .select(
+                selected.path,
+                _mcpEnum(ProjectRunMode.values, args['runMode'], 'runMode'),
+              );
         }
         final project = _selectedManagedProject!;
+        // Never deserialize arbitrary MCP fields into an account or executable.
         _updateSelectedProject(
           (p) => p.copyWith(
-            pgyer: args.containsKey('pgyer')
-                ? PgyerConfig.fromMap({
-                    ...p.pgyer.toMap(),
-                    ..._mcpMap(args['pgyer']),
-                  })
-                : p.pgyer,
-            fir: args.containsKey('fir')
-                ? FirConfig.fromMap({...p.fir.toMap(), ..._mcpMap(args['fir'])})
-                : p.fir,
-            bugly: args.containsKey('bugly')
-                ? BuglyUploadConfig.fromMap({
-                    ...p.bugly.toMap(),
-                    ..._mcpMap(args['bugly']),
-                  })
-                : p.bugly,
+            pgyer: p.pgyer.copyWith(
+              installType: pgyer.containsKey('installType')
+                  ? PgyerInstallType.values.byName(
+                      pgyer['installType'] as String,
+                    )
+                  : p.pgyer.installType,
+              updateDescription:
+                  pgyer['updateDescription'] as String? ??
+                  p.pgyer.updateDescription,
+            ),
+            fir: p.fir.copyWith(
+              appName: fir['appName'] as String? ?? p.fir.appName,
+              bundleId: fir['bundleId'] as String? ?? p.fir.bundleId,
+              changelog: fir['changelog'] as String? ?? p.fir.changelog,
+            ),
+            bugly: p.bugly.copyWith(
+              bundleId: bugly['bundleId'] as String? ?? p.bugly.bundleId,
+              version: bugly['version'] as String? ?? p.bugly.version,
+              buildNo: bugly['buildNo'] as String? ?? p.bugly.buildNo,
+            ),
           ),
         );
-        if (args.containsKey('customCommandCode')) {
-          await saveCustomCommandCode(args['customCommandCode'] as String);
-        }
-        if (args.containsKey('useCustomCommands')) {
-          setUseCustomCommands(args['useCustomCommands'] as bool);
-        }
         await ref.read(projectRepositoryProvider).save(state.managedProjects);
         return {'projectPath': project.path, 'configured': true};
       case 'build':
         _applyMcpBuildOptions(args);
-        await buildManagedProject();
-        return {'projectPath': state.selectedManagedProjectPath};
-      case 'custom_workflow':
-        await runCustomBuildWorkflow();
-      case 'update_version':
-        await updateProjectBuildVersion(
-          _mcpRequired(args, 'version'),
-          _mcpRequired(args, 'buildNo'),
-        );
+        final path = state.selectedManagedProjectPath!;
+        await buildManagedProject(viaMcp: true);
+        return {'projectPath': path};
       case 'package_macos':
         final architectures = (args['architectures'] as List? ?? ['arm64'])
             .map(
@@ -2978,13 +3068,55 @@ class FvmController extends Notifier<FvmState> {
             .toList();
         if (!Platform.isMacOS) throw StateError('DMG 只能在 macOS 生成');
         if (architectures.isEmpty) throw ArgumentError('architectures 不能为空');
-        await packageMacosDmgs(architectures);
+        final project = _selectedManagedProject!;
+        if (!project.hasMacos) throw ArgumentError('项目不支持 macOS');
+        final service = ref.read(localProjectServiceProvider);
+        final files = <String>[];
+        for (final arch in architectures.toSet()) {
+          files.add(
+            await service.packageNewMacosDmg(project.path, project.name, arch),
+          );
+        }
+        return {'outputPaths': files};
       case 'package_windows':
         if (!Platform.isWindows) throw StateError('Windows 安装包只能在 Windows 生成');
-        await packageWindowsInstaller(
-          innoCompilerPath: args['innoCompilerPath'] as String?,
-          rethrowInnoCompilerNotFound: true,
-        );
+        final project = _selectedManagedProject!;
+        if (!project.hasWindows) throw ArgumentError('项目不支持 Windows');
+        if (args.containsKey('innoCompilerPath')) {
+          _validateMcpInnoPath(_mcpRequired(args, 'innoCompilerPath'));
+        }
+        final path = await ref
+            .read(localProjectServiceProvider)
+            .packageWindowsInnoSetup(
+              projectPath: project.path,
+              appNameHint: project.displayName,
+              innoCompilerPath:
+                  args['innoCompilerPath'] as String? ??
+                  ref.read(pubEnvironmentServiceProvider).innoCompilerPath,
+              newOutputDirectory: true,
+              onOutput: (output) =>
+                  _appendCommandLog(_taskId('operation', project.path), output),
+            );
+        return {'outputPath': path};
+      case 'upload_local_apk':
+        return _uploadLocalApk(args);
+      case 'distribution_action':
+        return _openDistribution(args);
+      case 'open_store_website':
+        final store = _mcpEnum(ReviewStore.values, args['store'], 'store');
+        final opener = ref.read(externalOpenerProvider);
+        final browser = args['browserPath'] as String?;
+        if (browser == null) {
+          await opener.openUrl(store.website);
+        } else {
+          if (!(await opener.installedBrowsers()).any(
+            (b) => b.path == browser,
+          )) {
+            throw ArgumentError('请选择 list_browsers 返回的浏览器');
+          }
+          await opener.openUrlInBrowser(store.website, browser);
+        }
+        return {'opened': store.website};
       case 'upload_pgyer':
       case 'upload_fir':
         final file = _mcpRequired(args, 'filePath');
@@ -2999,6 +3131,7 @@ class FvmController extends Notifier<FvmState> {
         final upload = pgyer ? uploadToPgyer(file) : uploadToFir(file);
         // Keep the original request even if the user cancels and retries.
         final request = pgyer ? pgyerUpload : firUpload;
+        if (request != null) _bindProjectUpload(request, pgyer);
         await upload;
         if (request?._token.isCancelled == true) {
           _mcpOperations.requestCancellation(tool, null);
@@ -3010,6 +3143,10 @@ class FvmController extends Notifier<FvmState> {
       case 'upload_bugly':
         final project = _selectedManagedProject!;
         final flavor = _mcpRequired(args, 'flavor');
+        if (project.isNativeAndroid ||
+            !project.androidFlavors.contains(flavor)) {
+          throw ArgumentError('请选择已有 Flutter Android 构建渠道');
+        }
         final error = _validateBuglyBuild(project, [flavor]);
         if (error != null) throw ArgumentError(error);
         await _uploadBuglySymbols(project, flavor);
@@ -3026,69 +3163,59 @@ class FvmController extends Notifier<FvmState> {
           deviceId: device,
         );
       case 'sign_apk':
-        final service = ref.read(apkSigningServiceProvider);
-        final config = await service.loadConfig();
-        _mcpRememberSecrets(config.toMap());
-        final result = await service.signApk(
-          apkPath: _mcpRequired(args, 'filePath'),
-          jksPath: args['jksPath'] as String? ?? config.jksPath,
-          password: args['password'] as String? ?? config.password,
-          keyAlias: args['keyAlias'] as String? ?? config.keyAlias,
-          outputDir:
-              args['outputDirectory'] as String? ??
-              (config.outputDirectory.isEmpty
-                  ? service.defaultOutputDirectory
-                  : config.outputDirectory),
-          customBaseName: args['outputName'] as String?,
-        );
-        if (!result.success) throw StateError(result.errorMessage ?? '签名失败');
-        return {'outputPath': result.outputPath, 'success': true};
-      case 'signing_info':
-        final file = _mcpRequired(args, 'filePath');
-        final service = ref.read(signingInfoServiceProvider);
-        final info = file.toLowerCase().endsWith('.apk')
-            ? await service.extractFromApk(file)
-            : await service.extractFromJks(
-                file,
-                password: args['password'] as String?,
-              );
-        return {
-          'filePath': info.filePath,
-          if (info.keystorePasswordOmitted) 'keystorePasswordOmitted': true,
-          'alias': info.certificateAlias,
-          'sha1': info.sha1,
-          'sha256': info.sha256,
-          'md5': info.md5,
-          'subject': info.subject,
-          'issuer': info.issuer,
-        };
+      case 'sign_apks':
+        try {
+          return await _signApks(tool, args);
+        } finally {
+          _mcpSigningProgress = null;
+        }
       case 'project_action':
         final action = _mcpRequired(args, 'action');
-        final path =
-            args['projectPath'] as String? ?? state.selectedManagedProjectPath!;
+        final path = _mcpRequired(args, 'projectPath');
         switch (action) {
           case 'add':
-            await addProjectByDragDrop(_mcpRequired(args, 'projectPath'));
-          case 'remove':
-            await removeManagedProject(path);
+            await addProjectByDragDrop(path);
           case 'refresh':
             await refreshManagedProject();
+          case 'relocate':
+            final old = state.managedProjects
+                .where((p) => p.path == path)
+                .firstOrNull;
+            final target = _mcpRequired(args, 'newPath');
+            if (old == null ||
+                Directory(path).existsSync() ||
+                _hasActiveTasks(path)) {
+              throw ArgumentError('仅可重新定位已失效且没有运行任务的项目');
+            }
+            if (state.managedProjects.any((p) => p.path == target)) {
+              throw ArgumentError('目标目录已加入项目管理');
+            }
+            await relocateManagedProject(old, newPath: target);
           case 'rename':
-            await renameManagedProject(path, args['alias'] as String? ?? '');
+            await renameManagedProject(
+              path,
+              args['alias'] as String? ?? (throw ArgumentError('缺少 alias')),
+            );
           case 'tags':
-            await updateProjectTags(
-              path,
-              (args['tags'] as List).cast<String>(),
-            );
-          case 'sdk':
-            await setManagedProjectFvmVersion(
-              path,
-              _mcpRequired(args, 'version'),
-            );
-          case 'clear_build':
-            await clearProjectBuildDirectory();
+            if (args['tags'] == null) throw ArgumentError('缺少 tags');
+            final tags = (args['tags'] as List)
+                .cast<String>()
+                .map((t) => t.trim())
+                .toSet();
+            if (tags.contains('') ||
+                !tags.containsAll(_selectedManagedProject!.tags)) {
+              throw ArgumentError('MCP 只允许新增标签，不能删除已有标签');
+            }
+            await updateProjectTags(path, tags.toList());
+          case 'add_tag':
+            await addProjectTag(path, _mcpRequired(args, 'tag').trim());
+          case 'refresh_bugly':
+            if (_selectedManagedProject!.isNativeAndroid) {
+              throw ArgumentError('请选择 Flutter 项目');
+            }
+            await refreshBuglyFromProject();
           default:
-            throw ArgumentError('未知 project action：$action');
+            throw ArgumentError('未知 project action');
         }
       case 'file_action':
         switch (_mcpRequired(args, 'action')) {
@@ -3096,6 +3223,8 @@ class FvmController extends Notifier<FvmState> {
             await openProjectFolder();
           case 'build_folder':
             await openBuildOutput();
+          case 'apk_folder':
+            await openProjectApkFolder();
           case 'vscode':
             await openInVSCode();
           case 'android_studio':
@@ -3116,54 +3245,88 @@ class FvmController extends Notifier<FvmState> {
             throw ArgumentError('未知 file action');
         }
       case 'console_action':
-        switch (_mcpRequired(args, 'action')) {
-          case 'open':
-            await openSelectedProjectConsole();
-          case 'clear':
-            clearCommandLog();
-          case 'select':
-            selectConsoleTab(_mcpRequired(args, 'tabId'));
-          case 'close':
-            await closeConsoleTab(_mcpRequired(args, 'tabId'));
-          default:
-            throw ArgumentError('未知 console action');
+        final action = _mcpRequired(args, 'action');
+        if (action == 'open' && !args.containsKey('tabId')) {
+          await openSelectedProjectConsole();
+        } else {
+          final tabId = _mcpRequired(args, 'tabId');
+          if (_consoleTabById(tabId)?.projectPath !=
+              state.selectedManagedProjectPath) {
+            throw ArgumentError('指定标签不属于当前项目');
+          }
+          if (action == 'select') {
+            selectConsoleTab(tabId);
+          } else {
+            await openConsoleTabWindow(tabId);
+          }
         }
       case 'sdk_action':
         final version = args['version'] as String?;
         switch (_mcpRequired(args, 'action')) {
           case 'refresh':
             await refreshInstalled();
+          case 'refresh_releases':
+            await _refreshReleaseMetadata(
+              showNotice: true,
+              rethrowErrors: true,
+            );
           case 'install_fvm':
             await installFvm();
           case 'update_fvm':
             await updateFvm();
+          case 'use_local_fvm':
+            final path = _mcpRequired(args, 'path');
+            if (File(path).existsSync() &&
+                !FvmService.executableNames.contains(
+                  File(path).uri.pathSegments.last,
+                )) {
+              throw ArgumentError('请选择有效的 FVM 程序或目录');
+            }
+            await selectLocalFvmDirectory(localPath: path);
           case 'install':
-            await installRequiredFlutterVersion(_mcpRequired(args, 'version'));
+            if (state.activeVersion != null) throw StateError('已有 SDK 正在下载');
+            final requested = _mcpRequired(args, 'version');
+            if (state.installedByRelease.containsKey(requested)) {
+              throw StateError('该 SDK 已安装');
+            }
+            _mcpDownloadingVersion = requested;
+            try {
+              await installRequiredFlutterVersion(requested);
+            } finally {
+              _mcpDownloadingVersion = null;
+            }
           case 'set_global':
-            await setGlobal(_mcpRequired(args, 'version'));
-          case 'remove':
+          case 'open_sdk':
             final sdk = state.installed
                 .where((s) => s.name == version)
                 .firstOrNull;
-            if (sdk == null) throw ArgumentError('SDK 不存在');
-            await removeFlutterVersion(sdk);
+            if (sdk == null) throw ArgumentError('请指定已安装的 SDK 目录名');
+            if (args['action'] == 'open_sdk') {
+              await openInstalledFlutterDirectory(sdk.directory);
+            } else {
+              await setGlobal(sdk.name);
+            }
           case 'cache_size':
             await refreshFvmCacheSize();
-          case 'clear_unused_cache':
-            await clearUnusedFvmCache();
+            return {'cacheSizeBytes': state.fvmCacheSizeBytes};
           case 'open_fvm':
             await openFvmDirectory();
           case 'open_global':
             await openGlobalFlutterDirectory();
-          case 'system_path':
-            await setSystemFlutterPath(
-              type: args['pathType'] as String? ?? 'default',
-              versionOrPath: args['versionOrPath'] as String?,
-            );
+          case 'ignore_fvm_update':
+            await ignoreFvmUpdate();
+          case 'ignore_flutter_update':
+            await ignoreFlutterUpdate();
           default:
             throw ArgumentError('未知 sdk action');
         }
       case 'environment_action':
+        if (args.containsKey('mirrorId') &&
+            !PubEnvironmentService.mirrors.any(
+              (m) => m.id == args['mirrorId'],
+            )) {
+          throw ArgumentError('未知镜像');
+        }
         switch (_mcpRequired(args, 'action')) {
           case 'set_mirror':
             await setMirror(_mcpRequired(args, 'mirrorId'));
@@ -3182,6 +3345,9 @@ class FvmController extends Notifier<FvmState> {
                   .map(
                     (i) => {
                       'level': i.level.name,
+                      'category': i.category,
+                      'documentationUrl': i.documentationUrl,
+                      'documentationLabel': i.documentationLabel,
                       'title': i.title,
                       'detail': i.detail,
                       'suggestion': i.suggestion,
@@ -3192,7 +3358,18 @@ class FvmController extends Notifier<FvmState> {
           default:
             throw ArgumentError('未知 environment action');
         }
+        return {'mirrorId': state.mirrorId, 'results': state.mirrorTestResults};
       case 'settings':
+        if (args.containsKey('innoCompilerPath')) {
+          final path = _mcpRequired(args, 'innoCompilerPath');
+          _validateMcpInnoPath(path);
+          await setInnoCompilerPath(path);
+        }
+        if (args.containsKey('themeMode')) {
+          await ref
+              .read(appThemeModeProvider.notifier)
+              .setModeByName(args['themeMode'] as String);
+        }
         if (args.containsKey('autoOpenConsoleWindow')) {
           await setAutoOpenConsoleWindow(args['autoOpenConsoleWindow'] as bool);
         }
@@ -3209,51 +3386,52 @@ class FvmController extends Notifier<FvmState> {
             args['buildOpensConsoleWindow'] as bool,
           );
         }
-        if (args.containsKey('pgyerApiKey')) {
-          await setGlobalPgyerApiKey(args['pgyerApiKey'] as String);
-        }
-        if (args.containsKey('firApiToken')) {
-          await setGlobalFirApiToken(args['firApiToken'] as String);
-        }
-        if (args.containsKey('innoCompilerPath')) {
-          await setInnoCompilerPath(args['innoCompilerPath'] as String);
-        }
-      case 'dependencies':
-        final path = state.selectedManagedProjectPath!;
-        final service = ref.read(projectDependencyServiceProvider);
-        final snapshot = await service.load(path);
-        if (args.containsKey('additions') || args.containsKey('removals')) {
-          await updateProjectDependencies(
-            snapshot,
-            additions: (args['additions'] as List? ?? []).map((v) {
-              final d = _mcpMap(v);
-              return ProjectDependency(
-                name: _mcpRequired(d, 'name'),
-                constraint: _mcpRequired(d, 'constraint'),
-                development: d['development'] == true,
-              );
-            }).toList(),
-            removals: (args['removals'] as List? ?? []).cast<String>().toSet(),
-          );
-        }
-        final updated = await service.load(path);
-        return {
-          'dependencies': updated.dependencies
-              .map((d) => {'name': d.name, 'development': d.development})
-              .toList(),
-        };
-      case 'parse_log':
-        final lines = await LogParser().parseFile(
-          _mcpRequired(args, 'filePath'),
-          isEncrypted: args['isEncrypted'] as bool? ?? true,
-        );
-        return {'lines': lines.take(1000).toList(), 'totalLines': lines.length};
+        return {'completed': true, 'settings': _mcpSettings()};
       case 'create_project':
+        final requestedSdk =
+            args.containsKey('sdkDirectory') || args.containsKey('sdkVersion');
+        final sdk = requestedSdk
+            ? state.installed
+                  .where(
+                    (item) =>
+                        (!args.containsKey('sdkDirectory') ||
+                            item.directory == args['sdkDirectory']) &&
+                        (!args.containsKey('sdkVersion') ||
+                            item.name == args['sdkVersion']),
+                  )
+                  .firstOrNull
+            : null;
+        if (requestedSdk && sdk == null) {
+          throw ArgumentError('请使用 get_environment 返回的已安装 SDK 名称或目录');
+        }
         final options = ProjectCreationOptions(
           name: _mcpRequired(args, 'name'),
           parentDirectory: _mcpRequired(args, 'parentDirectory'),
           directoryName: _mcpRequired(args, 'directoryName'),
           organization: args['organization'] as String? ?? 'com.example',
+          alias: args['alias'] as String? ?? '',
+          description:
+              args['description'] as String? ?? 'A new Flutter project.',
+          androidLanguage: args['androidLanguage'] as String? ?? 'kotlin',
+          starter: _mcpEnum(
+            FlutterAppStarter.values,
+            args['starter'] ?? 'standard',
+            'starter',
+          ),
+          sampleId: args['sampleId'] as String? ?? '',
+          version: args['version'] as String? ?? '1.0.0',
+          buildNumber: args['buildNumber'] as String? ?? '1',
+          pubGet: args['pubGet'] as bool? ?? true,
+          offline: args['offline'] as bool? ?? false,
+          pinSdk: args['pinSdk'] as bool? ?? true,
+          dependencies: (args['dependencies'] as List? ?? const []).map((v) {
+            final item = _mcpMap(v);
+            return ProjectDependency(
+              name: _mcpRequired(item, 'name'),
+              constraint: _mcpRequired(item, 'constraint'),
+              development: item['development'] == true,
+            );
+          }).toList(),
           platforms:
               (args['platforms'] as List? ??
                       ['android', 'ios', 'web', 'macos', 'windows', 'linux'])
@@ -3263,15 +3441,22 @@ class FvmController extends Notifier<FvmState> {
             args['template'] ?? 'app',
             'template',
           ),
-          sdkDirectory: args['sdkDirectory'] as String?,
-          sdkVersion: args['sdkVersion'] as String?,
+          sdkDirectory: sdk?.directory,
+          sdkVersion: sdk?.name,
         );
-        final project = await ref
-            .read(flutterProjectCreationServiceProvider)
-            .create(
-              options,
-              onOutput: (s) => _appendCommandLog('create-flutter-project', s),
-            );
+        final FlutterProject project;
+        _mcpCreatingProject = true;
+        try {
+          project = await ref
+              .read(flutterProjectCreationServiceProvider)
+              .create(
+                options,
+                onOutput: (s) =>
+                    _appendCommandLog(FlutterProjectCreationService.taskId, s),
+              );
+        } finally {
+          _mcpCreatingProject = false;
+        }
         await registerCreatedProject(project);
         return {'project': _mcpProjectJson(project)};
       default:
@@ -3280,12 +3465,19 @@ class FvmController extends Notifier<FvmState> {
     return {'completed': true, 'statusMessage': state.statusMessage};
   }
 
+  void _validateMcpInnoPath(String path) {
+    if (!Platform.isWindows ||
+        !File(path).existsSync() ||
+        File(path).uri.pathSegments.last.toLowerCase() != 'iscc.exe') {
+      throw ArgumentError('请选择 Windows 上已安装的 ISCC.exe');
+    }
+  }
+
   void _applyMcpBuildOptions(Map<String, dynamic> args) {
     final project = _selectedManagedProject!;
     if (project.isNativeAndroid &&
         (args['mode'] == 'profile' ||
-            args.containsKey('androidTargetPlatform') ||
-            args['useCustomCommands'] == true)) {
+            args.containsKey('androidTargetPlatform'))) {
       throw ArgumentError('原生安卓只支持 Gradle Debug/Release，目标架构由 Gradle 配置决定');
     }
     if (args.containsKey('target')) {
@@ -3320,7 +3512,12 @@ class FvmController extends Notifier<FvmState> {
         : null;
     final flavors = args['flavors'] == null
         ? null
-        : (args['flavors'] as List).cast<String>();
+        : (args['flavors'] as List).cast<String>().toSet().toList();
+    if (project.isNativeAndroid &&
+        project.androidFlavors.isNotEmpty &&
+        flavors?.isEmpty == true) {
+      throw ArgumentError('请至少选择一个打包渠道');
+    }
     if (flavors != null &&
         flavors.any(
           (f) => !_selectedManagedProject!.androidFlavors.contains(f),
@@ -3345,7 +3542,10 @@ class FvmController extends Notifier<FvmState> {
     String tool,
     Map<String, dynamic> arguments,
   ) async {
-    _mcpRememberSecrets(arguments);
+    (await _mcpCatalog).validate(tool, arguments);
+    if (arguments.containsKey('projectPath')) {
+      _mcpRequired(arguments, 'projectPath');
+    }
     for (final project in state.managedProjects) {
       _mcpRememberSecrets(project.toMap());
     }
@@ -3357,11 +3557,29 @@ class FvmController extends Notifier<FvmState> {
         state.mcpServerToken,
       ].where((value) => value.isNotEmpty),
     );
+    // Selection may persist through an async repository write before a run
+    // starts. Prevent another request from switching targets in that window.
+    final selectsProject = const {
+      'select_project',
+      'list_devices',
+      'run',
+      'rerun',
+      'pub_get',
+      'devtools',
+    }.contains(tool);
+    if (selectsProject) {
+      if (_mcpOperations.busy || _mcpSelectingProject) {
+        throw StateError('已有 MCP 操作执行中，请等待完成');
+      }
+      _mcpSelectingProject = true;
+    }
     try {
       return (_mcpRedact(await _dispatchMcpToolCall(tool, arguments)) as Map)
           .cast<String, dynamic>();
     } on Object catch (error) {
       throw Exception(_mcpSafeError(error));
+    } finally {
+      if (selectsProject) _mcpSelectingProject = false;
     }
   }
 
@@ -3369,27 +3587,13 @@ class FvmController extends Notifier<FvmState> {
     String tool,
     Map<String, dynamic> arguments,
   ) async {
-    if (mcpExtendedCommands.contains(tool)) {
-      return _handleExtendedMcp(tool, arguments);
-    }
-    if (_mcpOperations.busy &&
-        !{
-          'list_projects',
-          'get_current_project',
-          'read_console',
-          'list_running_projects',
-          'get_runtime_status',
-          'wait_for_runtime_change',
-          'stop',
-          'hot_reload',
-          'hot_restart',
-        }.contains(tool)) {
-      throw StateError('已有 MCP 操作执行中，请先查询 get_operation');
-    }
     switch (tool) {
       case 'list_projects':
         return {
-          'projects': state.managedProjects.map(_mcpProjectJson).toList(),
+          'projects': [
+            for (final p in state.managedProjects)
+              if (_mcpMatchesProject(p, arguments)) _mcpProjectJson(p),
+          ],
         };
       case 'get_current_project':
         final project = _selectedManagedProject;
@@ -3415,17 +3619,12 @@ class FvmController extends Notifier<FvmState> {
           'loading': state.devicesLoading,
         };
       case 'run':
-        await _selectMcpProject(arguments);
-        _applyMcpRunOptions(arguments);
-        unawaited(runManagedProject());
-        _openMcpConsole(arguments);
-        return _mcpCommandStarted('run');
       case 'rerun':
         await _selectMcpProject(arguments);
-        _applyMcpRunOptions(arguments);
+        _applyMcpRunOptions(arguments, rerun: tool == 'rerun');
+        unawaited(tool == 'run' ? runManagedProject() : rerunManagedProject());
         _openMcpConsole(arguments);
-        unawaited(rerunManagedProject());
-        return _mcpCommandStarted('rerun');
+        return _mcpCommandStarted(tool);
       case 'hot_reload':
         return _mcpSendRuntimeCommand(arguments, reload: true);
       case 'hot_restart':
@@ -3435,35 +3634,38 @@ class FvmController extends Notifier<FvmState> {
         if (_selectedManagedProject?.isNativeAndroid == true) {
           throw Exception('原生安卓项目不使用 Pub Get');
         }
+        if (!_ensureFlutterReady('Pub Get')) {
+          throw StateError(state.errorMessage!);
+        }
+        if (selectedTaskActive('operation')) throw StateError('项目已有维护任务');
         unawaited(projectPubGet());
         return _mcpCommandStarted('pub_get');
-      case 'clean':
-        await _selectMcpProject(arguments);
-        unawaited(projectClean());
-        return _mcpCommandStarted('clean');
-      case 'build':
-        return _handleExtendedMcp('build', arguments);
       case 'devtools':
-        await _selectMcpProject(arguments);
-        if (_selectedManagedProject?.isNativeAndroid == true) {
-          throw Exception('原生安卓项目不使用 Flutter DevTools');
+        final path = await _mcpProjectPath(arguments);
+        final runId = _mcpTask(path, arguments, runOnly: true);
+        if (_isAndroidProject(path) ||
+            runId == null ||
+            state.vmServiceUris?[runId] == null ||
+            _activeRunModes[runId] == ProjectRunMode.release) {
+          throw StateError('需要已启动 VM Service 的 Flutter Debug 任务');
         }
-        unawaited(openProjectDevTools());
-        return _mcpCommandStarted('devtools');
+        await _selectMcpProject({'projectPath': path});
+        if (!_ensureFlutterReady('DevTools')) {
+          throw StateError(state.errorMessage!);
+        }
+        if (state.vmServiceUris?[runId] == null) throw StateError('运行任务已结束');
+        unawaited(openProjectDevTools(runTaskId: runId));
+        return {..._mcpCommandStarted('devtools'), 'runTaskId': runId};
       case 'stop':
-        final taskId = arguments['taskId'] as String?;
-        final projectPath = await _mcpProjectPath(arguments);
-        final resolvedTaskId =
-            taskId ?? _tasksForProject(projectPath).firstOrNull?.id;
+        final projectPath = await _mcpProjectPath(
+          arguments,
+          requireExisting: false,
+        );
+        final resolvedTaskId = _mcpTask(projectPath, arguments);
         if (resolvedTaskId == null) {
           return {'stopped': false, 'message': '当前项目没有正在运行的命令'};
         }
         await stopProjectCommand(resolvedTaskId);
-        if (resolvedTaskId.startsWith('build::')) {
-          _mcpOperations.requestCancellation('build', projectPath);
-        } else if (resolvedTaskId.startsWith('workflow::')) {
-          _mcpOperations.requestCancellation('custom_workflow', projectPath);
-        }
         return {
           'stopped': true,
           'taskId': resolvedTaskId,
@@ -3474,6 +3676,7 @@ class FvmController extends Notifier<FvmState> {
         return {
           'projectPath': projectPath,
           'tasks': _serializedTasks(projectPath),
+          'cursor': _mcpRuntimeCursor(projectPath),
           ..._mcpConsoleSnapshot(projectPath, arguments),
         };
       case 'list_running_projects':
@@ -3491,28 +3694,46 @@ class FvmController extends Notifier<FvmState> {
       case 'wait_for_runtime_change':
         return _mcpWaitForRuntimeChange(arguments);
       default:
-        throw Exception('未知 MCP 工具：$tool');
+        return _handleExtendedMcp(tool, arguments);
     }
+  }
+
+  String? _mcpTask(
+    String path,
+    Map<String, dynamic> args, {
+    bool runOnly = false,
+  }) {
+    final ids = _tasksForProject(path)
+        .map((task) => task.id)
+        .where(
+          (id) =>
+              (!runOnly || id.startsWith('run::')) &&
+              !_stoppingCommandTasks.contains(id),
+        );
+    final requested = args['taskId'] as String?;
+    if (requested != null) {
+      if (!ids.contains(requested)) throw ArgumentError('指定任务不属于该项目或已经结束');
+      return requested;
+    }
+    if (ids.length > 1) throw ArgumentError('有多个任务，请用 taskId 指定目标');
+    return ids.firstOrNull;
   }
 
   Future<Map<String, dynamic>> _mcpSendRuntimeCommand(
     Map<String, dynamic> arguments, {
     required bool reload,
   }) async {
-    await _selectMcpProject(arguments);
-    final projectPath = state.selectedManagedProjectPath!;
+    final projectPath = await _mcpProjectPath(arguments);
     if (_isAndroidProject(projectPath)) {
       throw Exception('原生安卓项目不支持热重载或热重启，请重新运行');
     }
-    final taskId = _activeRunTaskForProject(projectPath);
-    if (taskId == null || _stoppingCommandTasks.contains(taskId)) {
+    final taskId = _mcpTask(projectPath, arguments, runOnly: true);
+    if (taskId == null) {
       throw Exception('当前项目没有可执行热重载或热重启的 Flutter Run');
     }
     if (_activeRunModes[taskId] == ProjectRunMode.release) {
       throw Exception('Release 模式不支持热重载或热重启，请重新运行项目');
     }
-    if (!reload && _consoleTabById(taskId) != null) selectConsoleTab(taskId);
-    _clearCommandLogFor(taskId);
     final service = ref.read(flutterCommandServiceProvider);
     reload ? await service.hotReload(taskId) : await service.hotRestart(taskId);
     final action = reload ? 'hot_reload' : 'hot_restart';
@@ -3537,8 +3758,16 @@ class FvmController extends Notifier<FvmState> {
     final project = state.managedProjects
         .where((item) => item.path == projectPath)
         .firstOrNull;
-    final runTaskId = _activeRunTaskForProject(projectPath);
+    final tab = arguments['tabId'] as String?;
+    final runTaskId = tab == null
+        ? _activeRunTaskForProject(projectPath)
+        : tab.startsWith('run::') &&
+              _activeCommandTasks[tab]?.projectPath == projectPath
+        ? tab
+        : null;
     return {
+      'runTaskId': runTaskId,
+      'runMode': _activeRunModes[runTaskId]?.name,
       'projectPath': projectPath,
       'project': project == null ? null : _mcpProjectJson(project),
       'running': _hasActiveTasks(projectPath),
@@ -3557,12 +3786,7 @@ class FvmController extends Notifier<FvmState> {
     Map<String, dynamic> arguments, {
     int? defaultTailChars,
   }) {
-    final log = _commandLogs.logForProject(
-      projectPath,
-      state.consoleTabs
-          .where((tab) => tab.projectPath == projectPath)
-          .map((tab) => tab.id),
-    );
+    final log = _mcpLog(projectPath, arguments);
     final requestedAfter = arguments['afterLogLength'] as int?;
     final requestedTail = arguments['tailChars'] as int? ?? defaultTailChars;
     var start = 0;
@@ -3580,12 +3804,10 @@ class FvmController extends Notifier<FvmState> {
       } else {
         truncated = true;
       }
-    } else if (requestedTail != null) {
-      final tailChars = requestedTail.clamp(0, 20000);
-      start = (log.length - tailChars).clamp(0, log.length);
     }
-    if (log.length - start > 20000) {
-      start = log.length - 20000;
+    final maxChars = requestedTail ?? 20000;
+    if (log.length - start > maxChars) {
+      start = log.length - maxChars;
       truncated = true;
     }
     return {
@@ -3602,14 +3824,7 @@ class FvmController extends Notifier<FvmState> {
     final projectPath = await _mcpProjectPath(arguments);
     final initialCursor = _mcpRuntimeCursor(projectPath);
     final afterCursor = arguments['afterCursor'] as int? ?? initialCursor;
-    final initialLogLength = _commandLogs
-        .logForProject(
-          projectPath,
-          state.consoleTabs
-              .where((tab) => tab.projectPath == projectPath)
-              .map((tab) => tab.id),
-        )
-        .length;
+    final initialLogLength = _mcpLog(projectPath, arguments).length;
     final afterLogLength =
         arguments['afterLogLength'] as int? ?? initialLogLength;
     final timeoutMs = (arguments['timeoutMs'] as int? ?? 15000).clamp(
@@ -3657,37 +3872,51 @@ class FvmController extends Notifier<FvmState> {
     if (state.selectedManagedProjectPath != path) {
       await selectManagedProject(path);
     }
+    if (state.selectedManagedProjectPath != path) {
+      throw StateError('项目选择已变化，请重新确认目标');
+    }
   }
 
-  void _applyMcpRunOptions(Map<String, dynamic> arguments) {
-    final deviceId = (arguments['deviceId'] as String?)?.trim();
-    final flavor = (arguments['flavor'] as String?)?.trim();
-    final project = _selectedManagedProject;
-    if (project != null && project.isNativeAndroid) {
-      final selected = deviceId?.isNotEmpty == true
-          ? deviceId
-          : state.selectedDeviceId;
-      if (selected == null || selected.isEmpty) {
-        throw ArgumentError('请先选择 Android 设备');
-      }
-      if (flavor != null && flavor.isNotEmpty) {
-        if (!project.androidFlavors.contains(flavor)) {
-          throw ArgumentError('项目不存在指定渠道');
-        }
-        selectAndroidRunFlavor(flavor);
-      } else if (project.androidFlavors.isNotEmpty &&
-          project.runFlavor == null) {
-        throw ArgumentError('请指定一个 Android 运行渠道');
-      }
-      state = state.copyWith(selectedDeviceId: selected);
-      return;
+  void _applyMcpRunOptions(Map<String, dynamic> args, {required bool rerun}) {
+    final project = _selectedManagedProject!;
+    final deviceId =
+        (args['deviceId'] as String?)?.trim() ?? _mcpRunDevices[project.path];
+    if (deviceId == null || deviceId.isEmpty) {
+      throw ArgumentError('首次运行请先让用户选择设备，并传入 deviceId');
     }
+    if (!state.devices.any((device) => device['id'] == deviceId)) {
+      throw ArgumentError('设备未就绪，请用 list_devices 检查目标设备');
+    }
+    final taskId = _runTaskId(project.path, deviceId);
+    if (!rerun && _activeCommandTasks.containsKey(taskId)) {
+      throw StateError('该设备已有运行任务，请使用 rerun');
+    }
+    final flavor = (args['flavor'] as String?)?.trim();
+    if (flavor != null &&
+        (flavor.isEmpty || !project.androidFlavors.contains(flavor))) {
+      throw ArgumentError('项目不存在指定渠道');
+    }
+    final mode = args.containsKey('runMode')
+        ? _mcpEnum(ProjectRunMode.values, args['runMode'], 'runMode')
+        : ref.read(projectRunModesProvider)[project.path] ??
+              ProjectRunMode.debug;
+    if (project.isNativeAndroid) {
+      AndroidVariant.selected(
+        project,
+        [?flavor ?? project.runFlavor],
+        mode.name,
+        forRun: true,
+      );
+      if (flavor != null) selectAndroidRunFlavor(flavor);
+    } else if (!_ensureFlutterReady('运行项目')) {
+      throw StateError(state.errorMessage!);
+    }
+    ref.read(projectRunModesProvider.notifier).select(project.path, mode);
+    _mcpRunDevices[project.path] = deviceId;
     state = state.copyWith(
-      selectedDeviceId: deviceId?.isNotEmpty == true
-          ? deviceId
-          : state.selectedDeviceId,
-      selectedAndroidFlavors: flavor?.isNotEmpty == true
-          ? [flavor!]
+      selectedDeviceId: deviceId,
+      selectedAndroidFlavors: !project.isNativeAndroid && flavor != null
+          ? [flavor]
           : state.selectedAndroidFlavors,
     );
   }
@@ -3719,6 +3948,19 @@ class FvmController extends Notifier<FvmState> {
     return path;
   }
 
+  bool _mcpMatchesProject(FlutterProject p, Map<String, dynamic> args) {
+    final query = (args['query'] as String? ?? '').toLowerCase();
+    return (args['type'] == null ||
+            args['type'] == (p.isNativeAndroid ? 'android' : 'flutter')) &&
+        (args['tag'] == null || p.tags.contains(args['tag'])) &&
+        [
+          p.path,
+          p.name,
+          p.alias,
+          ...p.tags,
+        ].any((value) => value.toLowerCase().contains(query));
+  }
+
   Map<String, dynamic> _mcpProjectJson(FlutterProject project) => {
     'name': project.name,
     'displayName': project.displayName,
@@ -3729,11 +3971,21 @@ class FvmController extends Notifier<FvmState> {
     'isNativeAndroid': project.isNativeAndroid,
     if (project.isNativeAndroid)
       'nativeAndroidModule': project.nativeAndroidModule,
-    if (project.isNativeAndroid) ...{
-      'androidFlavors': project.androidFlavors,
-      'runFlavor': project.runFlavor,
-      'selectedFlavors': project.selectedFlavors,
-    },
+    'androidFlavors': project.androidFlavors,
+    'androidBuildTypes': project.androidBuildTypes,
+    'runFlavor': project.runFlavor,
+    'selectedFlavors': project.selectedFlavors,
+    'tags': project.tags,
+    'buildDirectory': project.buildDirectory,
+    'selectedDeviceId': state.selectedManagedProjectPath == project.path
+        ? state.selectedDeviceId
+        : project.selectedDeviceId,
+    'runMode':
+        (ref.read(projectRunModesProvider)[project.path] ??
+                ProjectRunMode.debug)
+            .name,
+    'lastBuildMode': project.lastBuildMode.name,
+    'lastBuildTarget': project.lastBuildTarget.name,
     'hasAndroid': project.hasAndroid,
     'hasIos': project.hasIos,
     'hasMacos': project.hasMacos,

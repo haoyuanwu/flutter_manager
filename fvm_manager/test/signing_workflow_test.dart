@@ -91,6 +91,43 @@ void main() {
   );
 
   test(
+    'simultaneous signing never replaces APKs or existing signature sidecars',
+    () async {
+      final source = await File('${root.path}/app.apk').writeAsBytes([1]);
+      final previous = await File(
+        '${root.path}/app_signed.apk',
+      ).writeAsBytes([4]);
+      final sidecar = await File(
+        '${root.path}/app_signed_2.apk.idsig',
+      ).writeAsBytes([5]);
+      final service = _Service(_Runner());
+      final outputs = await Future.wait([
+        for (var i = 0; i < 3; i++)
+          service.signApk(
+            apkPath: source.path,
+            jksPath: 'key.jks',
+            password: 'test',
+            keyAlias: 'key',
+            outputDir: root.path,
+          ),
+      ]);
+      expect(
+        outputs.every((entry) => entry.success),
+        isTrue,
+        reason: outputs.map((s) => s.errorMessage).toString(),
+      );
+      expect(outputs.map((entry) => entry.outputName).toSet(), {
+        'app_signed_3.apk',
+        'app_signed_4.apk',
+        'app_signed_5.apk',
+      });
+      expect(await source.readAsBytes(), [1]);
+      expect(await previous.readAsBytes(), [4]);
+      expect(await sidecar.readAsBytes(), [5]);
+    },
+  );
+
+  test(
     'replacement writes signed APK and keeps recoverable original and independent output',
     () async {
       final source = File('${root.path}/app.apk');

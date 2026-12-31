@@ -1,768 +1,152 @@
-export const extendedTools = [
-    {
-        "name": "flutter_manager_get_capabilities",
-        "description": "Inspect available actions and host packaging support.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {},
-            "required": [],
-            "additionalProperties": false
-        }
-    },
-    {
-        "name": "flutter_manager_get_operation",
-        "description": "Read operation status: running/success/failed, progress, result or error.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "operationId": {
-                    "type": "string"
-                }
-            },
-            "required": [
-                "operationId"
-            ],
-            "additionalProperties": false
-        }
-    },
-    {
-        "name": "flutter_manager_list_operations",
-        "description": "List recent MCP operations (maximum 100).",
-        "inputSchema": {
-            "type": "object",
-            "properties": {},
-            "required": [],
-            "additionalProperties": false
-        }
-    },
-    {
-        "name": "flutter_manager_get_project_config",
-        "description": "Read project configuration with secrets masked.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "projectPath": {
-                    "type": "string",
-                    "description": "Managed project path; defaults to selected project."
-                }
-            },
-            "required": [],
-            "additionalProperties": false
-        }
-    },
-    {
-        "name": "flutter_manager_configure_project",
-        "description": "Persist project build/run, distribution and custom workflow settings. Merge nested configs; secret values are never returned.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "projectPath": {
-                    "type": "string",
-                    "description": "Managed project path; defaults to selected project."
-                },
-                "target": {
-                    "type": "string",
-                    "enum": [
-                        "apk",
-                        "appbundle",
-                        "ios",
-                        "macos",
-                        "windows"
-                    ]
-                },
-                "mode": {
-                    "type": "string",
-                    "enum": [
-                        "debug",
-                        "profile",
-                        "release"
-                    ]
-                },
-                "flavors": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "cleanBeforeBuild": {
-                    "type": "boolean"
-                },
-                "androidTargetPlatform": {
-                    "type": "string"
-                },
-                "deviceId": {
-                    "type": [
-                        "string",
-                        "null"
-                    ]
-                },
-                "runMode": {
-                    "type": "string",
-                    "enum": [
-                        "debug",
-                        "release"
-                    ]
-                },
-                "pgyer": {
-                    "type": "object",
-                    "properties": {
-                        "apiKey": {
-                            "type": "string"
-                        },
-                        "installType": {
-                            "type": "string",
-                            "enum": [
-                                "public",
-                                "password",
-                                "invite"
-                            ]
-                        },
-                        "installPassword": {
-                            "type": "string"
-                        },
-                        "updateDescription": {
-                            "type": "string"
-                        }
-                    },
-                    "additionalProperties": false
-                },
-                "fir": {
-                    "type": "object",
-                    "properties": {
-                        "apiToken": {
-                            "type": "string"
-                        },
-                        "appName": {
-                            "type": "string"
-                        },
-                        "bundleId": {
-                            "type": "string"
-                        },
-                        "changelog": {
-                            "type": "string"
-                        }
-                    },
-                    "additionalProperties": false
-                },
-                "bugly": {
-                    "type": "object",
-                    "properties": {
-                        "enabled": {
-                            "type": "boolean"
-                        },
-                        "jarPath": {
-                            "type": "string"
-                        },
-                        "appId": {
-                            "type": "string"
-                        },
-                        "appKey": {
-                            "type": "string"
-                        },
-                        "bundleId": {
-                            "type": "string"
-                        },
-                        "version": {
-                            "type": "string"
-                        },
-                        "buildNo": {
-                            "type": "string"
-                        }
-                    },
-                    "additionalProperties": false
-                },
-                "useCustomCommands": {
-                    "type": "boolean"
-                },
-                "customCommandCode": {
-                    "type": "string"
-                }
-            },
-            "required": [],
-            "additionalProperties": false
-        }
-    },
-    {
-        "name": "flutter_manager_scan_artifacts",
-        "description": "List actual build artifacts and paths for packaging, signing or distribution.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "projectPath": {
-                    "type": "string",
-                    "description": "Managed project path; defaults to selected project."
-                }
-            },
-            "required": [],
-            "additionalProperties": false
-        }
-    },
-    {
-        "name": "flutter_manager_build_history",
-        "description": "Read project build sessions and recorded artifacts.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "projectPath": {
-                    "type": "string",
-                    "description": "Managed project path; defaults to selected project."
-                }
-            },
-            "required": [],
-            "additionalProperties": false
-        }
-    },
-    {
-        "name": "flutter_manager_package_macos",
-        "description": "Generate DMG from existing Release app. macOS host only. Returns operationId; poll get_operation.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "projectPath": {
-                    "type": "string",
-                    "description": "Managed project path; defaults to selected project."
-                },
-                "architectures": {
-                    "type": "array",
-                    "minItems": 1,
-                    "items": {
-                        "type": "string",
-                        "enum": [
-                            "arm64",
-                            "x86_64"
-                        ]
-                    }
-                }
-            },
-            "required": [
-                "architectures"
-            ],
-            "additionalProperties": false
-        }
-    },
-    {
-        "name": "flutter_manager_package_windows",
-        "description": "Generate Inno Setup installer from existing Windows Release build. Windows host only. No interactive compiler dialog.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "projectPath": {
-                    "type": "string",
-                    "description": "Managed project path; defaults to selected project."
-                },
-                "innoCompilerPath": {
-                    "type": "string"
-                }
-            },
-            "required": [],
-            "additionalProperties": false
-        }
-    },
-    {
-        "name": "flutter_manager_upload_pgyer",
-        "description": "Upload an explicitly selected APK/IPA using saved pgyer configuration. Only on user request to distribute. Poll operation for downloadUrl; do not blindly retry.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "projectPath": {
-                    "type": "string",
-                    "description": "Managed project path; defaults to selected project."
-                },
-                "filePath": {
-                    "type": "string"
-                }
-            },
-            "required": [
-                "filePath"
-            ],
-            "additionalProperties": false
-        }
-    },
-    {
-        "name": "flutter_manager_upload_fir",
-        "description": "Upload an explicitly selected APK/IPA using saved fir configuration. Only on user request to distribute. Poll operation for downloadUrl; do not blindly retry.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "projectPath": {
-                    "type": "string",
-                    "description": "Managed project path; defaults to selected project."
-                },
-                "filePath": {
-                    "type": "string"
-                }
-            },
-            "required": [
-                "filePath"
-            ],
-            "additionalProperties": false
-        }
-    },
-    {
-        "name": "flutter_manager_upload_bugly",
-        "description": "Upload existing Bugly symbols for specified flavor.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "projectPath": {
-                    "type": "string",
-                    "description": "Managed project path; defaults to selected project."
-                },
-                "flavor": {
-                    "type": "string"
-                }
-            },
-            "required": [
-                "flavor"
-            ],
-            "additionalProperties": false
-        }
-    },
-    {
-        "name": "flutter_manager_update_version",
-        "description": "Update project pubspec/Android build version; does not create a GitHub release.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "projectPath": {
-                    "type": "string",
-                    "description": "Managed project path; defaults to selected project."
-                },
-                "version": {
-                    "type": "string"
-                },
-                "buildNo": {
-                    "type": "string"
-                }
-            },
-            "required": [
-                "version",
-                "buildNo"
-            ],
-            "additionalProperties": false
-        }
-    },
-    {
-        "name": "flutter_manager_custom_workflow",
-        "description": "Execute saved custom build workflow; executes configured external commands. Requires user intent to run that workflow.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "projectPath": {
-                    "type": "string",
-                    "description": "Managed project path; defaults to selected project."
-                }
-            },
-            "required": [],
-            "additionalProperties": false
-        }
-    },
-    {
-        "name": "flutter_manager_list_android_devices",
-        "description": "List Android install devices and online status.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {},
-            "required": [],
-            "additionalProperties": false
-        }
-    },
-    {
-        "name": "flutter_manager_install_apk",
-        "description": "Install APK on an explicitly selected online Android device.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "filePath": {
-                    "type": "string"
-                },
-                "deviceId": {
-                    "type": "string"
-                }
-            },
-            "required": [
-                "filePath",
-                "deviceId"
-            ],
-            "additionalProperties": false
-        }
-    },
-    {
-        "name": "flutter_manager_sign_apk",
-        "description": "Sign one APK to output directory using saved or provided keystore settings. Keeps source; returns signed outputPath.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "filePath": {
-                    "type": "string"
-                },
-                "jksPath": {
-                    "type": "string"
-                },
-                "password": {
-                    "type": "string"
-                },
-                "keyAlias": {
-                    "type": "string"
-                },
-                "outputDirectory": {
-                    "type": "string"
-                },
-                "outputName": {
-                    "type": "string"
-                }
-            },
-            "required": [
-                "filePath"
-            ],
-            "additionalProperties": false
-        }
-    },
-    {
-        "name": "flutter_manager_signing_info",
-        "description": "Read certificate fingerprints from APK or JKS.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "filePath": {
-                    "type": "string"
-                },
-                "password": {
-                    "type": "string"
-                }
-            },
-            "required": [
-                "filePath"
-            ],
-            "additionalProperties": false
-        }
-    },
-    {
-        "name": "flutter_manager_project_action",
-        "description": "Manage projects: add existing path, remove record (not source), refresh, rename alias, tags, SDK, clear build directory. Deletion/cleanup only when requested.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "projectPath": {
-                    "type": "string",
-                    "description": "Managed project path; defaults to selected project."
-                },
-                "action": {
-                    "type": "string",
-                    "enum": [
-                        "add",
-                        "remove",
-                        "refresh",
-                        "rename",
-                        "tags",
-                        "sdk",
-                        "clear_build"
-                    ]
-                },
-                "alias": {
-                    "type": "string"
-                },
-                "tags": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "version": {
-                    "type": "string"
-                }
-            },
-            "required": [
-                "action"
-            ],
-            "additionalProperties": false
-        }
-    },
-    {
-        "name": "flutter_manager_sdk_action",
-        "description": "Manage Flutter/FVM SDKs: install, update, remove, global version, cache or system PATH. Do not mutate SDKs without user intent.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "action": {
-                    "type": "string",
-                    "enum": [
-                        "refresh",
-                        "install_fvm",
-                        "update_fvm",
-                        "install",
-                        "set_global",
-                        "remove",
-                        "cache_size",
-                        "clear_unused_cache",
-                        "open_fvm",
-                        "open_global",
-                        "system_path",
-                        "cancel_download"
-                    ]
-                },
-                "version": {
-                    "type": "string"
-                },
-                "pathType": {
-                    "type": "string",
-                    "enum": [
-                        "default",
-                        "version",
-                        "custom"
-                    ]
-                },
-                "versionOrPath": {
-                    "type": "string"
-                }
-            },
-            "required": [
-                "action"
-            ],
-            "additionalProperties": false
-        }
-    },
-    {
-        "name": "flutter_manager_get_environment",
-        "description": "Read installed SDKs, release versions and mirror selection.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {},
-            "required": [],
-            "additionalProperties": false
-        }
-    },
-    {
-        "name": "flutter_manager_environment_action",
-        "description": "Run environment diagnostics or configure/test mirrors.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "action": {
-                    "type": "string",
-                    "enum": [
-                        "set_mirror",
-                        "test_mirror",
-                        "test_all",
-                        "fastest_mirror",
-                        "diagnose"
-                    ]
-                },
-                "mirrorId": {
-                    "type": "string"
-                }
-            },
-            "required": [
-                "action"
-            ],
-            "additionalProperties": false
-        }
-    },
-    {
-        "name": "flutter_manager_file_action",
-        "description": "Open project/build directories, IDEs, or reveal artifact file.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "projectPath": {
-                    "type": "string",
-                    "description": "Managed project path; defaults to selected project."
-                },
-                "action": {
-                    "type": "string",
-                    "enum": [
-                        "project_folder",
-                        "build_folder",
-                        "vscode",
-                        "android_studio",
-                        "android_project",
-                        "ios_project",
-                        "macos_project",
-                        "windows_project",
-                        "reveal"
-                    ]
-                },
-                "filePath": {
-                    "type": "string"
-                }
-            },
-            "required": [
-                "action"
-            ],
-            "additionalProperties": false
-        }
-    },
-    {
-        "name": "flutter_manager_console_action",
-        "description": "Open/clear project console, select or close console tab.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "projectPath": {
-                    "type": "string",
-                    "description": "Managed project path; defaults to selected project."
-                },
-                "action": {
-                    "type": "string",
-                    "enum": [
-                        "open",
-                        "clear",
-                        "select",
-                        "close"
-                    ]
-                },
-                "tabId": {
-                    "type": "string"
-                }
-            },
-            "required": [
-                "action"
-            ],
-            "additionalProperties": false
-        }
-    },
-    {
-        "name": "flutter_manager_dependencies",
-        "description": "Read pubspec or apply additions/removals and run Pub Get. New production dependencies require user approval.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "projectPath": {
-                    "type": "string",
-                    "description": "Managed project path; defaults to selected project."
-                },
-                "additions": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "name": {
-                                "type": "string"
-                            },
-                            "constraint": {
-                                "type": "string"
-                            },
-                            "development": {
-                                "type": "boolean"
-                            }
-                        },
-                        "required": [
-                            "name",
-                            "constraint"
-                        ],
-                        "additionalProperties": false
-                    }
-                },
-                "removals": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                }
-            },
-            "required": [],
-            "additionalProperties": false
-        }
-    },
-    {
-        "name": "flutter_manager_create_project",
-        "description": "Create and register a Flutter project in a new directory.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "name": {
-                    "type": "string"
-                },
-                "parentDirectory": {
-                    "type": "string"
-                },
-                "directoryName": {
-                    "type": "string"
-                },
-                "organization": {
-                    "type": "string"
-                },
-                "sdkDirectory": {
-                    "type": "string"
-                },
-                "sdkVersion": {
-                    "type": "string"
-                },
-                "platforms": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "template": {
-                    "type": "string",
-                    "enum": [
-                        "app",
-                        "module",
-                        "package",
-                        "plugin",
-                        "packageFfi",
-                        "pluginFfi"
-                    ]
-                }
-            },
-            "required": [
-                "name",
-                "parentDirectory",
-                "directoryName"
-            ],
-            "additionalProperties": false
-        }
-    },
-    {
-        "name": "flutter_manager_parse_log",
-        "description": "Read/decrypt a selected log file, returning at most 1000 lines.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "filePath": {
-                    "type": "string"
-                },
-                "isEncrypted": {
-                    "type": "boolean"
-                }
-            },
-            "required": [
-                "filePath"
-            ],
-            "additionalProperties": false
-        }
-    },
-    {
-        "name": "flutter_manager_settings",
-        "description": "Update console settings, global distribution credentials or compiler path. Credentials are write-only.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "autoOpenConsoleWindow": {
-                    "type": "boolean"
-                },
-                "showMainWindowConsole": {
-                    "type": "boolean"
-                },
-                "showConsoleQuickCommands": {
-                    "type": "boolean"
-                },
-                "buildOpensConsoleWindow": {
-                    "type": "boolean"
-                },
-                "pgyerApiKey": {
-                    "type": "string"
-                },
-                "firApiToken": {
-                    "type": "string"
-                },
-                "innoCompilerPath": {
-                    "type": "string"
-                }
-            },
-            "required": [],
-            "additionalProperties": false
-        }
-    }
+const str = { type: "string" };
+const flag = { type: "boolean" };
+const choice = (...values) => ({ ...str, enum: values });
+const int = (minimum, maximum) => ({ type: "integer", minimum, maximum });
+const array = (items) => ({ type: "array", items });
+function object(properties, required = []) {
+    return { type: "object", properties, required, additionalProperties: false };
+}
+function tool(name, description, properties = {}, required = [], readOnly = false) {
+    return {
+        name: "flutter_manager_" + name,
+        description,
+        inputSchema: object(properties, required),
+        annotations: { readOnlyHint: readOnly },
+    };
+}
+const read = (name, description, properties, required) => tool(name, description, properties, required, true);
+const projectPath = { ...str, description: "Absolute managed project path. Defaults to the selection unless specified." };
+const project = { projectPath };
+const page = { offset: int(0), limit: int(1, 100) };
+const file = { filePath: str };
+const task = { ...project, taskId: str };
+const consoleTab = { ...project, tabId: str };
+const cursor = { afterCursor: int(0), afterLogLength: int(0) };
+const tail = { ...consoleTab, tailChars: int(0, 20000) };
+const account = {
+    projectPath: { ...str, description: "Explicit managed project credential scope. Omit for the shared account, regardless of UI selection." },
+};
+const store = choice("huawei", "honor", "oppo", "vivo", "xiaomi", "tencent");
+const packageName = str;
+const versionCode = int(1);
+const operation = { operationId: str };
+const runMode = choice("debug", "release");
+const runOptions = {
+    ...project,
+    deviceId: { ...str, description: "Required on first run. Use the device the user chose, even if only one is connected." },
+    flavor: { ...str, description: "One run flavor. Native Android keeps build flavors separate." },
+    runMode,
+    openConsole: flag,
+};
+const buildOptions = {
+    ...project,
+    target: choice("apk", "appbundle", "ios", "macos", "windows"),
+    mode: choice("debug", "profile", "release"),
+    flavors: array(str),
+    androidTargetPlatform: str,
+    cleanBeforeBuild: { type: "boolean", enum: [false], description: "Cleanup is unavailable. Only false is accepted." },
+};
+const signing = { outputDirectory: str, outputNamePrefix: str, outputNameSuffix: str };
+const installType = choice("public", "password", "invite");
+export const tools = [
+    read("get_capabilities", "List App commands, allowed actions, platform and API version."),
+    read("get_operation", "Read progress or terminal result of an accepted operation.", operation, ["operationId"]),
+    tool("cancel_operation", "Cancel an active MCP build, project creation, SDK download or Pgyer/fir.im upload by operationId. Check get_operation until terminal. Preserves generated files.", operation, ["operationId"]),
+    read("list_operations", "List recent operations in this App process, including failures and cancellations."),
+    read("get_mcp_status", "Read local listener status, App version, server and Skill paths. No authentication values."),
+    tool("export_mcp_bundle", "Prepare the bundled stdio server and matching Skill together in an existing directory. No credentials or client configuration, no file replacement.", { parentDirectory: str }, ["parentDirectory"]),
+    read("get_settings", "Read appearance, console options, installer path, signing preferences and distribution readiness."),
+    read("get_environment", "Read FVM, global and actual Flutter versions, installations, cache, mirrors, updates and download progress."),
+    read("get_system_path", "Read the system PATH entries used by the environment guide."),
+    read("list_releases", "Filter Flutter releases by channel, version substring and installation status. Page size defaults to 50.", { ...page, channel: choice("stable", "beta", "dev"), query: str, installed: flag }),
+    read("list_projects", "List managed Flutter and native Android projects, including devices, tags, SDKs and flavors. Use inspect_project for the on-disk version.", { query: str, tag: str, type: choice("flutter", "android") }),
+    read("get_current_project", "Read the currently selected project."),
+    read("get_project_config", "Read saved project options and session run mode. Credential values are unavailable.", project),
+    read("inspect_project", "Inspect an existing Flutter or native Gradle directory without adding or selecting it. Read version, package id, module and icon.", { projectPath: str }, ["projectPath"]),
+    read("inspect_startup_lock", "Inspect owners of a managed Flutter SDK startup lock without stopping any process.", project),
+    read("search_packages", "Search pub packages and read version, description and download counts.", { query: str }, ["query"]),
+    read("list_android_devices", "List ADB devices, model and authorization/online state."),
+    read("list_console_tabs", "List console tabs, device, mode and log lengths. Omit projectPath for all tabs.", project),
+    read("read_console", "Read an individual tab or combined project log and active task IDs. Supports cursor-based deltas.", { ...tail, ...cursor }),
+    read("search_console", "Find case-insensitive text with surrounding context, optionally within one tab.", { ...consoleTab, query: str, ...page }, ["query"]),
+    read("get_runtime_status", "Read run state, device tasks, VM service, cursor and a log tail.", tail),
+    read("list_running_projects", "List projects with active commands."),
+    read("wait_for_runtime_change", "Wait for a change and return incremental log and task state for the same project and tab.", { ...tail, ...cursor, timeoutMs: int(1000, 30000) }),
+    read("get_log_history", "List paths in the App's log viewer history."),
+    read("parse_log", "Parse a selected .log or .txt file, optionally decrypt, search and page through entries. Poll get_operation.", { ...file, isEncrypted: flag, query: str, offset: int(0), limit: int(1, 1000) }, ["filePath"]),
+    read("scan_artifacts", "List build artifacts including duplicate copies, or request every file with deduplicate=false.", { ...project, deduplicate: flag, query: str, type: choice("apk", "aab", "ipa", "hap", "dmg", "pkg", "msix", "exe", "zip"), platform: str }),
+    read("inspect_artifact", "Read a local distribution package's metadata and SHA-256. Poll get_operation.", file, ["filePath"]),
+    read("build_history", "Read recorded sessions and artifacts for this project.", project),
+    read("get_apk_info", "Inspect a local APK's name, package, version, channels, size and availability of metadata.", file, ["filePath"]),
+    read("get_signing_config", "Read signing paths, alias, naming preferences and task state. Passwords and their history are excluded."),
+    read("get_distribution_accounts", "List availability of global and project accounts for Pgyer and fir.im."),
+    read("get_upload_status", "Read transfer progress, file receipt phase and download URLs for project and standalone uploads."),
+    read("get_store_profiles", "Read the six stores' configuration or pending authorization status silently. No account fallback.", account),
+    read("scan_store_artifacts", "Scan all project release APKs by version and store without deduplication. Poll get_operation.", project, ["projectPath"]),
+    read("get_store_record", "Read local notes and receipts for a project and version. For a manual APK omit projectPath and pass packageName.", { projectPath: str, versionName: str, packageName }, ["versionName"]),
+    read("query_store_versions", "Query one store's live online and/or review status. Default both. Poll get_operation. Check errors for partial results.", { ...account, store, packageName, versionCode, kind: choice("online", "review", "both") }, ["store", "packageName"]),
+    read("store_upload_history", "Read the account's local APK history. Optional package and SHA-256 filters. No upload handles.", { ...account, store, packageName, sha256: str, ...page }, ["store"]),
+    read("list_store_drafts", "Read Huawei or Honor draft package metadata. Poll get_operation.", { ...account, store: choice("huawei", "honor"), packageName }, ["store", "packageName"]),
+    read("get_oppo_task", "Refresh an existing OPPO publishing task by package and version code. Poll get_operation.", { ...account, packageName, versionCode }, ["packageName", "versionCode"]),
+    read("list_browsers", "List installed browsers supported by the store website menu."),
+    tool("distribution_action", "Open App Store Connect, Play Console, Pgyer/fir.im account pages or Transporter without submitting. Transporter accepts an optional IPA or PKG.", {
+        action: choice("app_store_connect", "google_play", "pgyer_settings", "fir_settings", "transporter"), ...file,
+    }, ["action"]),
+    tool("open_store_website", "Open a store's official site with the default or a listed browser.", { store, browserPath: str }, ["store"]),
+    tool("select_project", "Select a managed project.", project, ["projectPath"]),
+    tool("list_devices", "Select the given project and list compatible devices, selection and loading state.", project),
+    tool("run", "Run Flutter or native Android on the user-selected device. Verify with get_runtime_status.", runOptions),
+    tool("rerun", "Restart the run for the target project and device, preserving other sessions.", runOptions),
+    tool("hot_reload", "Send a hot reload to an active Flutter Debug task.", task),
+    tool("hot_restart", "Restart Dart state in an active Flutter Debug task.", task),
+    tool("stop", "Stop one specific project task. Specify taskId when several are running.", task),
+    tool("pub_get", "Run flutter pub get for a Flutter project.", project),
+    tool("devtools", "Open DevTools for a running Flutter Debug task with a VM service.", task),
+    tool("install_apk", "Install an explicit APK on the user's chosen online Android device.", { ...file, deviceId: str }, ["filePath", "deviceId"]),
+    tool("upload_pgyer", "Distribute an explicit APK/IPA using saved project settings only on user request. Poll get_operation.", { ...project, ...file }, ["filePath"]),
+    tool("upload_fir", "Distribute an explicit APK/IPA to fir.im using project settings only on user request. Poll get_operation.", { ...project, ...file }, ["filePath"]),
+    tool("upload_bugly", "Send existing Bugly symbols for a named flavor on user request.", { ...project, flavor: str }, ["flavor"]),
+    tool("cancel_upload", "Cancel only the identified MCP transfer. After file receipt this only stops waiting for the result.", operation, ["operationId"]),
+    tool("file_action", "Open a project, build folder, IDE or reveal a file.", { ...project, ...file, action: choice("project_folder", "build_folder", "apk_folder", "vscode", "android_studio", "android_project", "ios_project", "macos_project", "windows_project", "reveal") }, ["action"]),
+    tool("environment_action", "Run diagnostics, test or select an App mirror.", {
+        action: choice("set_mirror", "test_mirror", "test_all", "fastest_mirror", "diagnose"), mirrorId: str,
+    }, ["action"]),
+    tool("build", "Build Flutter or native Android using explicit or saved options. Skips cleanup and automatic symbol uploads. Poll get_operation.", buildOptions),
+    tool("configure_project", "Configure ordinary build, run and distribution preferences. Native Android uses runFlavor independently of flavors. Poll get_operation.", {
+        ...buildOptions, deviceId: { type: ["string", "null"] }, runMode, runFlavor: str,
+        pgyer: object({ installType, updateDescription: str }),
+        fir: object({ appName: str, bundleId: str, changelog: str }),
+        bugly: object({ bundleId: str, version: str, buildNo: str }),
+    }),
+    tool("project_action", "Register an existing project, refresh metadata, relocate a missing project, rename, tag or refresh Bugly metadata.", {
+        ...project, action: choice("add", "refresh", "relocate", "rename", "tags", "add_tag", "refresh_bugly"),
+        newPath: str, alias: str, tag: str, tags: array(str),
+    }, ["action"]),
+    tool("sdk_action", "Manage Flutter SDK installations, FVM location, update notices and SDK directories. Use the installed SDK directory name for set_global and open_sdk.", {
+        action: choice("refresh", "refresh_releases", "install_fvm", "update_fvm", "use_local_fvm", "install", "set_global", "cache_size", "open_fvm", "open_global", "open_sdk", "ignore_fvm_update", "ignore_flutter_update", "cancel_download"),
+        version: str, path: str,
+    }, ["action"]),
+    tool("create_project", "Create and register a Flutter project in a new directory. Only installed SDK paths are accepted. Obtain approval for production dependencies. Poll get_operation.", {
+        name: str, parentDirectory: str, directoryName: str, organization: str,
+        alias: str, description: str, version: str, buildNumber: str, pinSdk: flag,
+        sdkDirectory: str, sdkVersion: str, pubGet: flag, offline: flag,
+        platforms: array(choice("android", "ios", "web", "macos", "windows", "linux", "darwin")),
+        template: choice("app", "module", "package", "plugin", "packageFfi", "pluginFfi"),
+        androidLanguage: choice("java", "kotlin"), starter: choice("standard", "empty", "sample"), sampleId: str,
+        dependencies: array(object({ name: str, constraint: str, development: flag }, ["name", "constraint"])),
+    }, ["name", "parentDirectory", "directoryName"]),
+    read("dependencies", "Read a Flutter project's dependency names, sections and constraints. Poll get_operation.", project),
+    tool("console_action", "Open the project console or open/select a tab that belongs to the project.", { ...consoleTab, action: choice("open", "open_tab", "select") }, ["action"]),
+    tool("settings", "Update ordinary App console and appearance preferences. Poll get_operation.", {
+        autoOpenConsoleWindow: flag, showMainWindowConsole: flag, showConsoleQuickCommands: flag, buildOpensConsoleWindow: flag,
+        themeMode: choice("system", "light", "dark"), innoCompilerPath: str,
+    }),
+    tool("package_macos", "Generate new DMGs from an existing macOS Release app without replacing files. Poll get_operation.", { ...project, architectures: array(choice("arm64", "x86_64")) }, ["architectures"]),
+    tool("package_windows", "Generate a new Inno Setup installer from a Windows Release build in its own directory. Poll get_operation.", { ...project, innoCompilerPath: str }),
+    read("signing_info", "Read public certificate fingerprints and validity from APK or keystore. The saved passphrase can only be used with the matching saved keystore. Poll get_operation.", { ...file, useSavedPassphrase: flag }, ["filePath"]),
+    tool("sign_apk", "Sign a local APK to a new output using saved signing credentials. Keep the original. Poll get_operation.", { ...file, ...signing, outputName: str }, ["filePath"]),
+    tool("sign_apks", "Batch sign explicit APKs using saved credentials. Each output gets a unique name. Poll get_operation and inspect each result.", { ...signing, files: array(object({ ...file, outputName: str }, ["filePath"])) }, ["files"]),
+    tool("upload_local_apk", "On explicit user request, distribute a standalone APK using a global or named project account. Never selects or updates a project. Password mode requires a saved project install password. Poll get_operation.", {
+        ...file, channel: choice("pgyer", "fir"), accountProjectPath: str, appName: str, notes: str, installType,
+    }, ["filePath", "channel"]),
 ];

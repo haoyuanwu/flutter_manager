@@ -380,6 +380,38 @@ void main() {
     );
 
     test(
+      'MCP publishes each build separately and preserves the desktop copy',
+      () async {
+        final original = await file('app/outputs/flutter-apk/app-release.apk', [
+          1,
+          2,
+        ]);
+        final naming = (await service.buildArtifactNaming(project.path, [
+          'build',
+          'apk',
+        ]))!;
+        Future<String> publish(bool preserve) async =>
+            (await service.publishBuildArtifacts(
+              project.path,
+              naming,
+              DateTime.now(),
+              preserveOutputs: preserve,
+            )).single;
+        final desktop = await publish(false);
+        await original.writeAsBytes([3, 4]);
+        final first = await publish(true);
+        await original.writeAsBytes([5, 6]);
+        final second = await publish(true);
+        expect({desktop, first, second}, hasLength(3));
+        expect(await File(desktop).readAsBytes(), [1, 2]);
+        expect(await File(first).readAsBytes(), [3, 4]);
+        expect(await File(second).readAsBytes(), [5, 6]);
+        expect(await original.readAsBytes(), [5, 6]);
+        expect(await service.scanArtifacts(project.path), hasLength(3));
+      },
+    );
+
+    test(
       'same version with changed contents replaces the same distribution package',
       () async {
         final original = await file('app/outputs/flutter-apk/app-release.apk', [

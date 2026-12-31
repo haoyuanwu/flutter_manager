@@ -102,15 +102,37 @@ class McpControlServer {
         await _json(request.response, {'ok': false, 'error': 'Not found'}, 404);
         return;
       }
-      final tool = request.uri.pathSegments.length >= 2
-          ? request.uri.pathSegments[1]
-          : '';
-      final body = await utf8.decoder.bind(request).join();
-      final decoded = body.trim().isEmpty
-          ? <String, dynamic>{}
-          : (jsonDecode(body) as Map).cast<String, dynamic>();
+      final parts = request.uri.pathSegments;
+      if (parts.length != 2 || !RegExp(r'^[a-z_]+$').hasMatch(parts[1])) {
+        await _json(request.response, {'ok': false, 'error': 'Not found'}, 404);
+        return;
+      }
+      final tool = parts[1];
+      final Object? decoded;
+      try {
+        final body = await utf8.decoder.bind(request).join();
+        decoded = body.trim().isEmpty ? <String, dynamic>{} : jsonDecode(body);
+      } on FormatException {
+        await _json(request.response, {
+          'ok': false,
+          'error': 'Invalid JSON',
+        }, 400);
+        return;
+      }
+      if (decoded is! Map<String, dynamic>) {
+        await _json(request.response, {
+          'ok': false,
+          'error': 'Expected a JSON object',
+        }, 400);
+        return;
+      }
       final result = await onToolCall(tool, decoded);
       await _json(request.response, {'ok': true, ...result});
+    } on ArgumentError catch (error) {
+      await _json(request.response, {
+        'ok': false,
+        'error': error.message.toString(),
+      }, 400);
     } on Object catch (error) {
       await _json(request.response, {
         'ok': false,

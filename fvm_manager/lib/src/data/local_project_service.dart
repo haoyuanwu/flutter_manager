@@ -373,6 +373,7 @@ class LocalProjectService {
     required String appNameHint,
     required void Function(String output) onOutput,
     String? innoCompilerPath,
+    bool newOutputDirectory = false,
   }) async {
     if (!Platform.isWindows) {
       throw Exception('Inno Setup 打包仅支持 Windows');
@@ -398,10 +399,15 @@ class LocalProjectService {
               : '1.0.0')
           .replaceAll(RegExp(r'[^0-9A-Za-z_.-]'), '.'),
     );
-    final outputDirectory = Directory(
-      '$projectPath${separator}build${separator}windows${separator}installer',
+    final baseDirectory = Directory(
+      newOutputDirectory
+          ? '$projectPath${separator}build${separator}outputs${separator}release${separator}windows'
+          : '$projectPath${separator}build${separator}windows${separator}installer',
     );
-    await outputDirectory.create(recursive: true);
+    await baseDirectory.create(recursive: true);
+    final outputDirectory = newOutputDirectory
+        ? await baseDirectory.createTemp('mcp_')
+        : baseDirectory;
     final scriptFile = File('${outputDirectory.path}${separator}installer.iss');
     final outputBaseName = '${_safeFileName(appName)}-$version-setup';
     await scriptFile.writeAsString(
@@ -586,7 +592,20 @@ Filename: "{app}\\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChan
     String projectPath,
     String appName,
     MacosPackageArchitecture architecture,
-  ) async {
+  ) => _packageMacosDmg(projectPath, appName, architecture, overwrite: true);
+
+  Future<String> packageNewMacosDmg(
+    String projectPath,
+    String appName,
+    MacosPackageArchitecture architecture,
+  ) => _packageMacosDmg(projectPath, appName, architecture, overwrite: false);
+
+  Future<String> _packageMacosDmg(
+    String projectPath,
+    String appName,
+    MacosPackageArchitecture architecture, {
+    required bool overwrite,
+  }) async {
     if (!Platform.isMacOS) throw Exception('DMG 打包仅支持 macOS');
     final separator = Platform.pathSeparator;
     final app = await findMacosReleaseApp(projectPath, appName);
@@ -612,6 +631,11 @@ Filename: "{app}\\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChan
     final dmgPath =
         '$projectPath${separator}build$separator${macosDmgFileName(productName, version, architecture)}';
 
+    if (!overwrite &&
+        await FileSystemEntity.type(dmgPath, followLinks: false) !=
+            FileSystemEntityType.notFound) {
+      throw StateError('DMG 已存在，MCP 不会覆盖：$dmgPath');
+    }
     // 使用临时目录组织标准的拖拽安装布局：应用 + Applications 快捷方式。
     final stagingDirectory = await Directory.systemTemp.createTemp(
       'flutter_manager_dmg_',
@@ -657,7 +681,7 @@ Filename: "{app}\\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChan
         productName,
         '-srcfolder',
         stagingDirectory.path,
-        '-ov',
+        if (overwrite) '-ov',
         '-format',
         'UDZO',
         dmgPath,

@@ -5,7 +5,8 @@
   "type": "module",
   "bin": "dist/flutter-manager-mcp.mjs",
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && node write_catalog.mjs",
+    "test": "node --test test/*.test.mjs",
     "bundle": "esbuild src/index.ts --bundle --platform=node --target=node18 --outfile=dist/flutter-manager-mcp.mjs --format=esm",
     "start": "node dist/flutter-manager-mcp.mjs",
     "dev": "tsx src/index.ts"

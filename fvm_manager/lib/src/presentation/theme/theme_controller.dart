@@ -19,6 +19,9 @@ class AppThemeModeController extends Notifier<ThemeMode> {
   ThemeMode build() =>
       ThemeMode.values.byName(ref.read(appearancePreferencesProvider).load());
 
+  Future<void> setModeByName(String mode) =>
+      setMode(ThemeMode.values.byName(mode));
+
   Future<void> setMode(ThemeMode mode) async {
     final save = _pendingSave.then(
       (_) => ref.read(appearancePreferencesProvider).save(mode.name),

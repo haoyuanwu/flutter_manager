@@ -46,7 +46,7 @@
 | **分发上传** | 选择本地 APK，分别用全局账号或项目账号上传到蒲公英和 fir.im |
 | **APK 安装** | 不打开源码，三步把 APK 装到在线 Android 设备 |
 | **签名与工具** | APK 签名、应用签名信息、Bugly 符号表上传 |
-| **MCP（可选）** | 让支持 MCP 的 AI 工具操作本机项目与运行状态 |
+| **MCP（可选）** | 通过本机 AI 客户端管理 SDK 和项目、查运行日志、构建与分发、查商店进度 |
 
 ---
 
@@ -142,29 +142,19 @@ macOS 查版本时会先静默读取商店凭证。看到「待授权」时，�
 
 ## 可选：MCP 接入
 
-让支持 MCP 的 AI 工具结合本机项目与真实运行状态进行操作，而不只是生成一串待复制的命令。
+Flutter Manager MCP v3 通过本机接口提供项目管理、运行、构建、签名、分发和商店只读查询。客户端可通过 `flutter_manager_get_capabilities` 获取当前支持的工具、操作和平台限制。
 
 <p align="center">
   <img src="docs/images/v1.3-mcp.png" alt="本机 MCP 服务与一键接入 AI" width="960" />
 </p>
 
-在 MCP 页面点击「一键复制接入说明」，将 MCP、Skill 和命令选择指南交给本机 AI 客户端。接入后，可以让 AI 运行项目、修改页面后热重载、读取控制台，或在原生代码变更后重新运行。需要 Node.js 18+ 和支持 MCP 的本机客户端。
+在 MCP 页面点击「一键复制接入说明」，将内容交给本机 AI 客户端。需要 Node.js 18+，并保持 Flutter Manager 运行。首次运行项目时，由用户选择设备。后续操作可复用该设备。
 
-```text
-支持 MCP 的 AI 工具
-        ↓ stdio
-Flutter Manager MCP Server
-        ↓ 本机 HTTP (127.0.0.1)
-Flutter Manager App
-        ↓
-项目 · 设备 · 运行任务 · 控制台
-```
+- 通过本机 stdio Server 访问 App 的 `127.0.0.1` 接口。App、Server 和 Skill 采用同一份参数清单。升级后需更新配套文件并重新加载客户端工具。
+- 可管理 Flutter 和原生 Android 工程、查看 SDK 和依赖、选择设备、调试、检索控制台与日志、检查安装包、构建、签名和安装。长任务返回操作 ID，可跟踪进度、结果和支持取消的任务。
+- 华为、荣耀、OPPO、vivo、小米、应用宝只开放查询。蒲公英、fir.im 和 Bugly 仅按明确请求使用现有账号分发。MCP 不提供删除、覆盖已有文件、修改凭据或执行自定义脚本的入口。构建跳过自动清理和符号上传。
 
-- App 控制接口 **只监听 `127.0.0.1`**，不会向局域网或外部网络开放  
-- 当前能力包括：列出/选择项目、列出设备、运行、重新运行、热重载、热重启、读取控制台等  
-- 一键接入说明引导配置 MCP Server 与 AI 工具；Skill 和命令指南说明热重载、热重启与重新运行的适用场景
-
-配置示例与 Skill 安装说明见 [`fvm_manager/mcp_server/README.md`](fvm_manager/mcp_server/README.md)。
+完整接口见 [Skill 工具指南](fvm_manager/codex_skills/flutter-manager-mcp/references/full-api.md)。配置示例与 Skill 安装说明见 [`fvm_manager/mcp_server/README.md`](fvm_manager/mcp_server/README.md)。
 
 ---
 

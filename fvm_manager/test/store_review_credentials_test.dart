@@ -24,6 +24,28 @@ void main() {
   setUp(() => keychain = FakeStoreKeychain());
 
   test(
+    'read-only MCP access never migrates or prompts for legacy profiles',
+    () async {
+      legacy(ReviewStore.honor, honor);
+      final credentials = open();
+      expect((await credentials.readOnly(scope))[ReviewStore.honor], honor);
+      expect(keychain.writes, isEmpty);
+      expect(keychain.removals, isEmpty);
+      expect(keychain.prompts, isEmpty);
+      expect(keychain.items.containsKey(merged), isFalse);
+      await credentials.load(scope);
+      expect(keychain.items.containsKey(merged), isTrue);
+      keychain.locked.add(merged);
+      final locked = open();
+      expect((await locked.readOnly(scope)).locked, isTrue);
+      expect(keychain.prompts, isEmpty);
+      await locked.authorize(scope);
+      expect((await locked.readOnly(scope))[ReviewStore.honor], honor);
+      expect(keychain.prompts, [merged]);
+    },
+  );
+
+  test(
     'a locked merged profile stays silent until a single explicit grant',
     () async {
       for (final store in ReviewStore.values) {

@@ -470,23 +470,42 @@ class ApkSigningService {
       suffix: outputNameSuffix,
     );
     var outputPath = '$outputDir${Platform.pathSeparator}$outputName';
-    // Never sign over an input or an earlier output before the user's choice.
+    // An App task and an MCP task can sign into the same directory. Reserve
+    // a fresh name atomically, and leave any existing v4 sidecar untouched.
     final desiredBase = outputName.substring(0, outputName.length - 4);
-    for (
-      var suffix = 2;
-      await FileSystemEntity.type(outputPath, followLinks: false) !=
-          FileSystemEntityType.notFound;
-      suffix++
-    ) {
-      outputName = '${desiredBase}_$suffix.apk';
-      outputPath = '$outputDir${Platform.pathSeparator}$outputName';
-    }
-
-    // Copy APK to output path first, then sign in-place.
+    File? reserved;
     try {
       await Directory(outputDir).create(recursive: true);
-      await File(normalizedApkPath).copy(outputPath);
+      for (var suffix = 1; reserved == null; suffix++) {
+        if (suffix > 1) {
+          outputName = '${desiredBase}_$suffix.apk';
+          outputPath = '$outputDir${Platform.pathSeparator}$outputName';
+        }
+        if (await FileSystemEntity.type(
+                  '$outputPath.idsig',
+                  followLinks: false,
+                ) !=
+                FileSystemEntityType.notFound ||
+            await FileSystemEntity.type(outputPath, followLinks: false) !=
+                FileSystemEntityType.notFound) {
+          continue;
+        }
+        try {
+          reserved = await File(outputPath).create(exclusive: true);
+        } on PathExistsException {
+          // Another signing task got this name first.
+          continue;
+        }
+      }
+      await File(normalizedApkPath).openRead().pipe(reserved.openWrite());
     } on Object catch (e) {
+      if (reserved != null) {
+        try {
+          await reserved.delete();
+        } on FileSystemException {
+          // Report the original copy error.
+        }
+      }
       return SignedApkInfo(
         originalPath: normalizedApkPath,
         outputPath: '',

@@ -83,17 +83,17 @@ class FlutterReleaseService {
     )
     onProgress,
   }) async {
-    _cancelToken = CancelToken();
     final separator = Platform.pathSeparator;
-    final work = Directory(
-      '$fvmCachePath${separator}downloads$separator${release.version}',
-    );
     final versions = Directory('$fvmCachePath${separator}versions');
     final target = Directory('${versions.path}$separator${release.version}');
     if (target.existsSync()) throw Exception('${release.version} 已经安装');
-    if (work.existsSync()) await work.delete(recursive: true);
-    await work.create(recursive: true);
     await versions.create(recursive: true);
+    final downloads = await Directory(
+      '$fvmCachePath${separator}downloads',
+    ).create(recursive: true);
+    // Only clean up this request's scratch directory. Keep previous downloads.
+    final work = await downloads.createTemp('${release.version}-');
+    _cancelToken = CancelToken();
     final archivePath = '${work.path}${separator}flutter.zip';
     var lastReceived = 0;
     final progressClock = Stopwatch()..start();
@@ -145,6 +145,8 @@ class FlutterReleaseService {
       _cancelToken = null;
     }
   }
+
+  bool get cancellable => _cancelToken != null && !_cancelToken!.isCancelled;
 
   void cancel() => _cancelToken?.cancel('用户取消下载');
 }

@@ -87,3 +87,10 @@ python3 scripts/release.py 1.2.12+18 --note "新增功能说明" --note "优化�
 - 小米和 vivo 的测试账号、附件格式校验复用 `fvm_manager/lib/src/data/store_review_materials.dart`。可选提交资料追加到凭证末尾，旧配置由 `ReviewStore.expandCredentials` 补齐。未选附件时省略对应字段。
 - vivo 文件直传使用 `app.upload.apk.app` 的流水号，确认提审后调用 `app.sync.update.app`。检查 `code` 和 `subCode`。审核用 `app.query.details`，线上版本优先用独立账号和密钥调用 `get-online-version`，参见 [vivo 商店更新](https://dev.vivo.com.cn/documentCenter/doc/240) 的安卓厂商通用技术文档第 1.4 节。仅有传包凭证时，详情需同时满足审核通过和已上架。历史版本明确标注上次确认。
 - 小米 `/dev/push` 同时上传和提审，`/dev/query` 的 `onlineVersionCode` 为 0 表示未上架，不能用 `updateVersion` 推断审核状态。各渠道的本机提交记录、传包任务和小米最新推送信息在 APK 区域展示，不填充审核版本。
+
+## Flutter Manager MCP 与 Skill 复用入口
+
+- 在 `fvm_manager/mcp_server/src/extended_tools.ts` 维护工具定义，沿用现有 `@modelcontextprotocol/sdk` 的 Ajv 校验器。`npm run build` 同步生成 `dist/*.js` 和 `codex_skills/flutter-manager-mcp/references/tools.json`，再运行 `npm run bundle`、`npm test`。不要手改生成文件。
+- App 通过 `lib/src/presentation/mcp_catalog.dart` 校验同一份清单，`McpControlServer` 仅提供本机鉴权通道。`providers.dart` 分派命令，`mcp_operations.dart` 跟踪任务，`mcp_queries.dart`、`mcp_store_queries.dart`、`mcp_distribution.dart` 复用现有业务服务。商店查询只调用 `StoreReviewCredentials.readOnly`，不触发授权或迁移。
+- 保持商店只读，不开放删除、清理、覆盖文件、写入凭据和自定义脚本。首次运行让用户选择设备。MCP 构建跳过自动清理和自动上传，产物使用 `DistributionService.publishBuildArtifacts(preserveOutputs: true)`。上传取消必须绑定到原操作及原请求。
+- `McpAiSetupService.skillFiles` 与 `pubspec.yaml` 同步登记内置 Skill 文件。`prepare` 使用已有 `crypto` 校验配套资源并导出到独立目录。工具变动同步 `SKILL.md`、`references/full-api.md` 和对应测试。回归命令见 `fvm_manager/mcp_server/README.md`。

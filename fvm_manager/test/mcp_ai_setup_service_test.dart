@@ -73,6 +73,41 @@ void main() {
   );
 
   test(
+    'old server is refreshed as a pair and exports never overwrite customized files',
+    () async {
+      final service = McpAiSetupService();
+      final server = await File(
+        '${directory.path}/flutter-manager-mcp.mjs',
+      ).writeAsString('flutter_manager_list_projects');
+      final skill = Directory('${directory.path}/flutter-manager-mcp');
+      await skill.create();
+      final manual = await File('${skill.path}/SKILL.md').writeAsString('old');
+      final first = await service.prepare(
+        directory: directory.path,
+        serverPath: server.path,
+        skillPath: skill.path,
+      );
+      expect(first.serverPath, isNot(server.path));
+      expect(first.skillPath, isNot(skill.path));
+      expect(await server.readAsString(), 'flutter_manager_list_projects');
+      expect(await manual.readAsString(), 'old');
+      final second = await service.prepare(directory: directory.path);
+      expect(second.serverPath, first.serverPath);
+      final guide = File('${first.skillPath}/SKILL.md');
+      await guide.writeAsString('manual edits');
+      final third = await service.prepare(directory: directory.path);
+      expect(third.serverPath, isNot(first.serverPath));
+      expect(await guide.readAsString(), 'manual edits');
+      for (final name in McpAiSetupService.skillFiles) {
+        expect(
+          await File('${third.skillPath}/$name').readAsString(),
+          await rootBundle.loadString('codex_skills/flutter-manager-mcp/$name'),
+        );
+      }
+    },
+  );
+
+  test(
     'reuses complete user-installed files without overwriting them',
     () async {
       final service = McpAiSetupService();

@@ -128,7 +128,7 @@ class DistributionService {
     return 2;
   }
 
-  Future<String> _digest(DistributionArtifact artifact) async {
+  Future<String> fingerprint(DistributionArtifact artifact) async {
     final stat = await File(artifact.path).stat();
     final key =
         '${artifact.path}|${stat.size}|${stat.modified.microsecondsSinceEpoch}|${stat.changed.microsecondsSinceEpoch}';
@@ -162,7 +162,9 @@ class DistributionService {
       });
       final byDigest = <String, List<DistributionArtifact>>{};
       for (final artifact in group) {
-        byDigest.putIfAbsent(await _digest(artifact), () => []).add(artifact);
+        byDigest
+            .putIfAbsent(await fingerprint(artifact), () => [])
+            .add(artifact);
       }
       for (final matches in byDigest.values) {
         final first = matches.first;
@@ -302,8 +304,9 @@ class DistributionService {
   Future<List<String>> publishBuildArtifacts(
     String projectPath,
     BuildArtifactNaming naming,
-    DateTime startedAt,
-  ) async {
+    DateTime startedAt, {
+    bool preserveOutputs = false,
+  }) async {
     final type = switch (naming.target) {
       'apk' => DistributionArtifactType.apk,
       'appbundle' => DistributionArtifactType.aab,
@@ -345,9 +348,12 @@ class DistributionService {
       );
       await outputDirectory.create(recursive: true);
       final baseName = naming.fileName(artifact.name);
-      final destination = File('${outputDirectory.path}/$baseName');
-      // Stage the complete package first, then replace the same stable filename.
-      // Rebuilding a version should not accumulate timestamp-suffixed copies.
+      // The desktop workflow intentionally replaces its stable copy. An MCP
+      // build gets a private directory and cannot replace an earlier export.
+      final targetDirectory = preserveOutputs
+          ? await outputDirectory.createTemp('mcp_')
+          : outputDirectory;
+      final destination = File('${targetDirectory.path}/$baseName');
       final staging = await outputDirectory.createTemp('.publishing_');
       try {
         final copy = await File(
@@ -379,14 +385,21 @@ class DistributionService {
       confirmButtonText: apkOnly ? '选择 APK 文件' : '选择安装包',
     );
     if (selected == null) return null;
-    final file = File(selected.path);
+    return inspectFile(selected.path, apkOnly: apkOnly);
+  }
+
+  Future<DistributionArtifact> inspectFile(
+    String path, {
+    bool apkOnly = false,
+  }) async {
+    final file = File(path);
     final name = _fileName(file.path);
     final type = _typeOf(name);
     if (type == null || (apkOnly && type != DistributionArtifactType.apk)) {
       throw Exception('不支持该文件类型：$name');
     }
     final stat = await file.stat();
-    if (apkOnly && (stat.type != FileSystemEntityType.file || stat.size == 0)) {
+    if (stat.type != FileSystemEntityType.file || (apkOnly && stat.size == 0)) {
       throw Exception('文件不存在或为空，请重新选择');
     }
     return DistributionArtifact(

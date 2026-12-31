@@ -1,4 +1,4 @@
 interface:
   display_name: "Flutter Manager MCP"
-  short_description: "用 MCP 控制 Flutter Manager App"
-  default_prompt: "Use $flutter-manager-mcp to run a managed Flutter project on a connected device and inspect its console."
+  short_description: "管理 Flutter 与原生安卓项目，查询设备、运行日志、构建产物和商店进度"
+  default_prompt: "使用 $flutter-manager-mcp 查看本机管理的项目、可用设备和正在运行的任务，先做只读检查。"

@@ -96,7 +96,7 @@ var require_code = __commonJS({
     }
     exports._ = _;
     var plus = new _Code("+");
-    function str(strs, ...args) {
+    function str2(strs, ...args) {
       const expr = [safeStringify(strs[0])];
       let i = 0;
       while (i < args.length) {
@@ -107,7 +107,7 @@ var require_code = __commonJS({
       optimize(expr);
       return new _Code(expr);
     }
-    exports.str = str;
+    exports.str = str2;
     function addCodeArg(code, arg) {
       if (arg instanceof _Code)
         code.push(...arg._items);
@@ -150,7 +150,7 @@ var require_code = __commonJS({
       return;
     }
     function strConcat(c1, c2) {
-      return c2.emptyStr() ? c1 : c1.emptyStr() ? c2 : str`${c1}${c2}`;
+      return c2.emptyStr() ? c1 : c1.emptyStr() ? c2 : str2`${c1}${c2}`;
     }
     exports.strConcat = strConcat;
     function interpolate(x) {
@@ -1112,22 +1112,22 @@ var require_util = __commonJS({
       return (0, codegen_1._)`${topSchemaRef}${schemaPath}${(0, codegen_1.getProperty)(keyword)}`;
     }
     exports.schemaRefOrVal = schemaRefOrVal;
-    function unescapeFragment(str) {
-      return unescapeJsonPointer(decodeURIComponent(str));
+    function unescapeFragment(str2) {
+      return unescapeJsonPointer(decodeURIComponent(str2));
     }
     exports.unescapeFragment = unescapeFragment;
-    function escapeFragment(str) {
-      return encodeURIComponent(escapeJsonPointer(str));
+    function escapeFragment(str2) {
+      return encodeURIComponent(escapeJsonPointer(str2));
     }
     exports.escapeFragment = escapeFragment;
-    function escapeJsonPointer(str) {
-      if (typeof str == "number")
-        return `${str}`;
-      return str.replace(/~/g, "~0").replace(/\//g, "~1");
+    function escapeJsonPointer(str2) {
+      if (typeof str2 == "number")
+        return `${str2}`;
+      return str2.replace(/~/g, "~0").replace(/\//g, "~1");
     }
     exports.escapeJsonPointer = escapeJsonPointer;
-    function unescapeJsonPointer(str) {
-      return str.replace(/~1/g, "/").replace(/~0/g, "~");
+    function unescapeJsonPointer(str2) {
+      return str2.replace(/~1/g, "/").replace(/~0/g, "~");
     }
     exports.unescapeJsonPointer = unescapeJsonPointer;
     function eachItem(xs, f) {
@@ -2152,8 +2152,8 @@ var require_json_schema_traverse = __commonJS({
         post(schema, jsonPtr, rootSchema, parentJsonPtr, parentKeyword, parentSchema, keyIndex);
       }
     }
-    function escapeJsonPtr(str) {
-      return str.replace(/~/g, "~0").replace(/\//g, "~1");
+    function escapeJsonPtr(str2) {
+      return str2.replace(/~/g, "~0").replace(/\//g, "~1");
     }
   }
 });
@@ -3158,11 +3158,11 @@ var require_utils = __commonJS({
       let endIpv6 = false;
       let consume = consumeHextets;
       for (let i = 0; i < input.length; i++) {
-        const cursor = input[i];
-        if (cursor === "[" || cursor === "]") {
+        const cursor2 = input[i];
+        if (cursor2 === "[" || cursor2 === "]") {
           continue;
         }
-        if (cursor === ":") {
+        if (cursor2 === ":") {
           if (endipv6Encountered === true) {
             endIpv6 = true;
           }
@@ -3178,13 +3178,13 @@ var require_utils = __commonJS({
           }
           address.push(":");
           continue;
-        } else if (cursor === "%") {
+        } else if (cursor2 === "%") {
           if (!consume(buffer, address, output)) {
             break;
           }
           consume = consumeIsZone;
         } else {
-          buffer.push(cursor);
+          buffer.push(cursor2);
           continue;
         }
       }
@@ -3217,10 +3217,10 @@ var require_utils = __commonJS({
         return { host: host2, isIPV6: false };
       }
     }
-    function findToken(str, token2) {
+    function findToken(str2, token2) {
       let ind = 0;
-      for (let i = 0; i < str.length; i++) {
-        if (str[i] === token2) ind++;
+      for (let i = 0; i < str2.length; i++) {
+        if (str2[i] === token2) ind++;
       }
       return ind;
     }
@@ -3957,7 +3957,7 @@ var require_core = __commonJS({
     var util_1 = require_util();
     var $dataRefSchema = require_data();
     var uri_1 = require_uri();
-    var defaultRegExp = (str, flags) => new RegExp(str, flags);
+    var defaultRegExp = (str2, flags) => new RegExp(str2, flags);
     defaultRegExp.code = "new RegExp";
     var META_IGNORE_OPTIONS = ["removeAdditional", "useDefaults", "coerceTypes"];
     var EXT_SCOPE_NAMES = /* @__PURE__ */ new Set([
@@ -4752,16 +4752,16 @@ var require_ucs2length = __commonJS({
   "node_modules/ajv/dist/runtime/ucs2length.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
-    function ucs2length(str) {
-      const len = str.length;
+    function ucs2length(str2) {
+      const len = str2.length;
       let length = 0;
       let pos = 0;
       let value;
       while (pos < len) {
         length++;
-        value = str.charCodeAt(pos++);
+        value = str2.charCodeAt(pos++);
         if (value >= 55296 && value <= 56319 && pos < len) {
-          value = str.charCodeAt(pos);
+          value = str2.charCodeAt(pos);
           if ((value & 64512) === 56320)
             pos++;
         }
@@ -6644,8 +6644,8 @@ var require_formats = __commonJS({
     }
     var DATE = /^(\d\d\d\d)-(\d\d)-(\d\d)$/;
     var DAYS = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-    function date3(str) {
-      const matches = DATE.exec(str);
+    function date3(str2) {
+      const matches = DATE.exec(str2);
       if (!matches)
         return false;
       const year = +matches[1];
@@ -6664,8 +6664,8 @@ var require_formats = __commonJS({
     }
     var TIME = /^(\d\d):(\d\d):(\d\d(?:\.\d+)?)(z|([+-])(\d\d)(?::?(\d\d))?)?$/i;
     function getTime(strictTimeZone) {
-      return function time3(str) {
-        const matches = TIME.exec(str);
+      return function time3(str2) {
+        const matches = TIME.exec(str2);
         if (!matches)
           return false;
         const hr = +matches[1];
@@ -6711,8 +6711,8 @@ var require_formats = __commonJS({
     var DATE_TIME_SEPARATOR = /t|\s/i;
     function getDateTime(strictTimeZone) {
       const time3 = getTime(strictTimeZone);
-      return function date_time(str) {
-        const dateTime = str.split(DATE_TIME_SEPARATOR);
+      return function date_time(str2) {
+        const dateTime = str2.split(DATE_TIME_SEPARATOR);
         return dateTime.length === 2 && date3(dateTime[0]) && time3(dateTime[1]);
       };
     }
@@ -6737,13 +6737,13 @@ var require_formats = __commonJS({
     }
     var NOT_URI_FRAGMENT = /\/|:/;
     var URI = /^(?:[a-z][a-z0-9+\-.]*:)(?:\/?\/(?:(?:[a-z0-9\-._~!$&'()*+,;=:]|%[0-9a-f]{2})*@)?(?:\[(?:(?:(?:(?:[0-9a-f]{1,4}:){6}|::(?:[0-9a-f]{1,4}:){5}|(?:[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){4}|(?:(?:[0-9a-f]{1,4}:){0,1}[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){3}|(?:(?:[0-9a-f]{1,4}:){0,2}[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){2}|(?:(?:[0-9a-f]{1,4}:){0,3}[0-9a-f]{1,4})?::[0-9a-f]{1,4}:|(?:(?:[0-9a-f]{1,4}:){0,4}[0-9a-f]{1,4})?::)(?:[0-9a-f]{1,4}:[0-9a-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?))|(?:(?:[0-9a-f]{1,4}:){0,5}[0-9a-f]{1,4})?::[0-9a-f]{1,4}|(?:(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{1,4})?::)|[Vv][0-9a-f]+\.[a-z0-9\-._~!$&'()*+,;=:]+)\]|(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)|(?:[a-z0-9\-._~!$&'()*+,;=]|%[0-9a-f]{2})*)(?::\d*)?(?:\/(?:[a-z0-9\-._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*|\/(?:(?:[a-z0-9\-._~!$&'()*+,;=:@]|%[0-9a-f]{2})+(?:\/(?:[a-z0-9\-._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*)?|(?:[a-z0-9\-._~!$&'()*+,;=:@]|%[0-9a-f]{2})+(?:\/(?:[a-z0-9\-._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*)(?:\?(?:[a-z0-9\-._~!$&'()*+,;=:@/?]|%[0-9a-f]{2})*)?(?:#(?:[a-z0-9\-._~!$&'()*+,;=:@/?]|%[0-9a-f]{2})*)?$/i;
-    function uri(str) {
-      return NOT_URI_FRAGMENT.test(str) && URI.test(str);
+    function uri(str2) {
+      return NOT_URI_FRAGMENT.test(str2) && URI.test(str2);
     }
     var BYTE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/gm;
-    function byte(str) {
+    function byte(str2) {
       BYTE.lastIndex = 0;
-      return BYTE.test(str);
+      return BYTE.test(str2);
     }
     var MIN_INT32 = -(2 ** 31);
     var MAX_INT32 = 2 ** 31 - 1;
@@ -6757,11 +6757,11 @@ var require_formats = __commonJS({
       return true;
     }
     var Z_ANCHOR = /[^\\]\\Z/;
-    function regex(str) {
-      if (Z_ANCHOR.test(str))
+    function regex(str2) {
+      if (Z_ANCHOR.test(str2))
         return false;
       try {
-        new RegExp(str);
+        new RegExp(str2);
         return true;
       } catch (e) {
         return false;
@@ -6885,773 +6885,293 @@ var require_dist = __commonJS({
 });
 
 // src/extended_tools.ts
-var extendedTools = [
-  {
-    "name": "flutter_manager_get_capabilities",
-    "description": "Inspect available actions and host packaging support.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {},
-      "required": [],
-      "additionalProperties": false
-    }
-  },
-  {
-    "name": "flutter_manager_get_operation",
-    "description": "Read operation status: running/success/failed, progress, result or error.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "operationId": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "operationId"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
-    "name": "flutter_manager_list_operations",
-    "description": "List recent MCP operations (maximum 100).",
-    "inputSchema": {
-      "type": "object",
-      "properties": {},
-      "required": [],
-      "additionalProperties": false
-    }
-  },
-  {
-    "name": "flutter_manager_get_project_config",
-    "description": "Read project configuration with secrets masked.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "projectPath": {
-          "type": "string",
-          "description": "Managed project path; defaults to selected project."
-        }
-      },
-      "required": [],
-      "additionalProperties": false
-    }
-  },
-  {
-    "name": "flutter_manager_configure_project",
-    "description": "Persist project build/run, distribution and custom workflow settings. Merge nested configs; secret values are never returned.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "projectPath": {
-          "type": "string",
-          "description": "Managed project path; defaults to selected project."
-        },
-        "target": {
-          "type": "string",
-          "enum": [
-            "apk",
-            "appbundle",
-            "ios",
-            "macos",
-            "windows"
-          ]
-        },
-        "mode": {
-          "type": "string",
-          "enum": [
-            "debug",
-            "profile",
-            "release"
-          ]
-        },
-        "flavors": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "cleanBeforeBuild": {
-          "type": "boolean"
-        },
-        "androidTargetPlatform": {
-          "type": "string"
-        },
-        "deviceId": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "runMode": {
-          "type": "string",
-          "enum": [
-            "debug",
-            "release"
-          ]
-        },
-        "pgyer": {
-          "type": "object",
-          "properties": {
-            "apiKey": {
-              "type": "string"
-            },
-            "installType": {
-              "type": "string",
-              "enum": [
-                "public",
-                "password",
-                "invite"
-              ]
-            },
-            "installPassword": {
-              "type": "string"
-            },
-            "updateDescription": {
-              "type": "string"
-            }
-          },
-          "additionalProperties": false
-        },
-        "fir": {
-          "type": "object",
-          "properties": {
-            "apiToken": {
-              "type": "string"
-            },
-            "appName": {
-              "type": "string"
-            },
-            "bundleId": {
-              "type": "string"
-            },
-            "changelog": {
-              "type": "string"
-            }
-          },
-          "additionalProperties": false
-        },
-        "bugly": {
-          "type": "object",
-          "properties": {
-            "enabled": {
-              "type": "boolean"
-            },
-            "jarPath": {
-              "type": "string"
-            },
-            "appId": {
-              "type": "string"
-            },
-            "appKey": {
-              "type": "string"
-            },
-            "bundleId": {
-              "type": "string"
-            },
-            "version": {
-              "type": "string"
-            },
-            "buildNo": {
-              "type": "string"
-            }
-          },
-          "additionalProperties": false
-        },
-        "useCustomCommands": {
-          "type": "boolean"
-        },
-        "customCommandCode": {
-          "type": "string"
-        }
-      },
-      "required": [],
-      "additionalProperties": false
-    }
-  },
-  {
-    "name": "flutter_manager_scan_artifacts",
-    "description": "List actual build artifacts and paths for packaging, signing or distribution.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "projectPath": {
-          "type": "string",
-          "description": "Managed project path; defaults to selected project."
-        }
-      },
-      "required": [],
-      "additionalProperties": false
-    }
-  },
-  {
-    "name": "flutter_manager_build_history",
-    "description": "Read project build sessions and recorded artifacts.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "projectPath": {
-          "type": "string",
-          "description": "Managed project path; defaults to selected project."
-        }
-      },
-      "required": [],
-      "additionalProperties": false
-    }
-  },
-  {
-    "name": "flutter_manager_package_macos",
-    "description": "Generate DMG from existing Release app. macOS host only. Returns operationId; poll get_operation.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "projectPath": {
-          "type": "string",
-          "description": "Managed project path; defaults to selected project."
-        },
-        "architectures": {
-          "type": "array",
-          "minItems": 1,
-          "items": {
-            "type": "string",
-            "enum": [
-              "arm64",
-              "x86_64"
-            ]
-          }
-        }
-      },
-      "required": [
-        "architectures"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
-    "name": "flutter_manager_package_windows",
-    "description": "Generate Inno Setup installer from existing Windows Release build. Windows host only. No interactive compiler dialog.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "projectPath": {
-          "type": "string",
-          "description": "Managed project path; defaults to selected project."
-        },
-        "innoCompilerPath": {
-          "type": "string"
-        }
-      },
-      "required": [],
-      "additionalProperties": false
-    }
-  },
-  {
-    "name": "flutter_manager_upload_pgyer",
-    "description": "Upload an explicitly selected APK/IPA using saved pgyer configuration. Only on user request to distribute. Poll operation for downloadUrl; do not blindly retry.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "projectPath": {
-          "type": "string",
-          "description": "Managed project path; defaults to selected project."
-        },
-        "filePath": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "filePath"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
-    "name": "flutter_manager_upload_fir",
-    "description": "Upload an explicitly selected APK/IPA using saved fir configuration. Only on user request to distribute. Poll operation for downloadUrl; do not blindly retry.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "projectPath": {
-          "type": "string",
-          "description": "Managed project path; defaults to selected project."
-        },
-        "filePath": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "filePath"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
-    "name": "flutter_manager_upload_bugly",
-    "description": "Upload existing Bugly symbols for specified flavor.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "projectPath": {
-          "type": "string",
-          "description": "Managed project path; defaults to selected project."
-        },
-        "flavor": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "flavor"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
-    "name": "flutter_manager_update_version",
-    "description": "Update project pubspec/Android build version; does not create a GitHub release.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "projectPath": {
-          "type": "string",
-          "description": "Managed project path; defaults to selected project."
-        },
-        "version": {
-          "type": "string"
-        },
-        "buildNo": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "version",
-        "buildNo"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
-    "name": "flutter_manager_custom_workflow",
-    "description": "Execute saved custom build workflow; executes configured external commands. Requires user intent to run that workflow.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "projectPath": {
-          "type": "string",
-          "description": "Managed project path; defaults to selected project."
-        }
-      },
-      "required": [],
-      "additionalProperties": false
-    }
-  },
-  {
-    "name": "flutter_manager_list_android_devices",
-    "description": "List Android install devices and online status.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {},
-      "required": [],
-      "additionalProperties": false
-    }
-  },
-  {
-    "name": "flutter_manager_install_apk",
-    "description": "Install APK on an explicitly selected online Android device.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "filePath": {
-          "type": "string"
-        },
-        "deviceId": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "filePath",
-        "deviceId"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
-    "name": "flutter_manager_sign_apk",
-    "description": "Sign one APK to output directory using saved or provided keystore settings. Keeps source; returns signed outputPath.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "filePath": {
-          "type": "string"
-        },
-        "jksPath": {
-          "type": "string"
-        },
-        "password": {
-          "type": "string"
-        },
-        "keyAlias": {
-          "type": "string"
-        },
-        "outputDirectory": {
-          "type": "string"
-        },
-        "outputName": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "filePath"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
-    "name": "flutter_manager_signing_info",
-    "description": "Read certificate fingerprints from APK or JKS.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "filePath": {
-          "type": "string"
-        },
-        "password": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "filePath"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
-    "name": "flutter_manager_project_action",
-    "description": "Manage projects: add existing path, remove record (not source), refresh, rename alias, tags, SDK, clear build directory. Deletion/cleanup only when requested.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "projectPath": {
-          "type": "string",
-          "description": "Managed project path; defaults to selected project."
-        },
-        "action": {
-          "type": "string",
-          "enum": [
-            "add",
-            "remove",
-            "refresh",
-            "rename",
-            "tags",
-            "sdk",
-            "clear_build"
-          ]
-        },
-        "alias": {
-          "type": "string"
-        },
-        "tags": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "version": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "action"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
-    "name": "flutter_manager_sdk_action",
-    "description": "Manage Flutter/FVM SDKs: install, update, remove, global version, cache or system PATH. Do not mutate SDKs without user intent.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "action": {
-          "type": "string",
-          "enum": [
-            "refresh",
-            "install_fvm",
-            "update_fvm",
-            "install",
-            "set_global",
-            "remove",
-            "cache_size",
-            "clear_unused_cache",
-            "open_fvm",
-            "open_global",
-            "system_path",
-            "cancel_download"
-          ]
-        },
-        "version": {
-          "type": "string"
-        },
-        "pathType": {
-          "type": "string",
-          "enum": [
-            "default",
-            "version",
-            "custom"
-          ]
-        },
-        "versionOrPath": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "action"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
-    "name": "flutter_manager_get_environment",
-    "description": "Read installed SDKs, release versions and mirror selection.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {},
-      "required": [],
-      "additionalProperties": false
-    }
-  },
-  {
-    "name": "flutter_manager_environment_action",
-    "description": "Run environment diagnostics or configure/test mirrors.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "action": {
-          "type": "string",
-          "enum": [
-            "set_mirror",
-            "test_mirror",
-            "test_all",
-            "fastest_mirror",
-            "diagnose"
-          ]
-        },
-        "mirrorId": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "action"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
-    "name": "flutter_manager_file_action",
-    "description": "Open project/build directories, IDEs, or reveal artifact file.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "projectPath": {
-          "type": "string",
-          "description": "Managed project path; defaults to selected project."
-        },
-        "action": {
-          "type": "string",
-          "enum": [
-            "project_folder",
-            "build_folder",
-            "vscode",
-            "android_studio",
-            "android_project",
-            "ios_project",
-            "macos_project",
-            "windows_project",
-            "reveal"
-          ]
-        },
-        "filePath": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "action"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
-    "name": "flutter_manager_console_action",
-    "description": "Open/clear project console, select or close console tab.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "projectPath": {
-          "type": "string",
-          "description": "Managed project path; defaults to selected project."
-        },
-        "action": {
-          "type": "string",
-          "enum": [
-            "open",
-            "clear",
-            "select",
-            "close"
-          ]
-        },
-        "tabId": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "action"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
-    "name": "flutter_manager_dependencies",
-    "description": "Read pubspec or apply additions/removals and run Pub Get. New production dependencies require user approval.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "projectPath": {
-          "type": "string",
-          "description": "Managed project path; defaults to selected project."
-        },
-        "additions": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "name": {
-                "type": "string"
-              },
-              "constraint": {
-                "type": "string"
-              },
-              "development": {
-                "type": "boolean"
-              }
-            },
-            "required": [
-              "name",
-              "constraint"
-            ],
-            "additionalProperties": false
-          }
-        },
-        "removals": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        }
-      },
-      "required": [],
-      "additionalProperties": false
-    }
-  },
-  {
-    "name": "flutter_manager_create_project",
-    "description": "Create and register a Flutter project in a new directory.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "name": {
-          "type": "string"
-        },
-        "parentDirectory": {
-          "type": "string"
-        },
-        "directoryName": {
-          "type": "string"
-        },
-        "organization": {
-          "type": "string"
-        },
-        "sdkDirectory": {
-          "type": "string"
-        },
-        "sdkVersion": {
-          "type": "string"
-        },
-        "platforms": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "template": {
-          "type": "string",
-          "enum": [
-            "app",
-            "module",
-            "package",
-            "plugin",
-            "packageFfi",
-            "pluginFfi"
-          ]
-        }
-      },
-      "required": [
-        "name",
-        "parentDirectory",
-        "directoryName"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
-    "name": "flutter_manager_parse_log",
-    "description": "Read/decrypt a selected log file, returning at most 1000 lines.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "filePath": {
-          "type": "string"
-        },
-        "isEncrypted": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "filePath"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
-    "name": "flutter_manager_settings",
-    "description": "Update console settings, global distribution credentials or compiler path. Credentials are write-only.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "autoOpenConsoleWindow": {
-          "type": "boolean"
-        },
-        "showMainWindowConsole": {
-          "type": "boolean"
-        },
-        "showConsoleQuickCommands": {
-          "type": "boolean"
-        },
-        "buildOpensConsoleWindow": {
-          "type": "boolean"
-        },
-        "pgyerApiKey": {
-          "type": "string"
-        },
-        "firApiToken": {
-          "type": "string"
-        },
-        "innoCompilerPath": {
-          "type": "string"
-        }
-      },
-      "required": [],
-      "additionalProperties": false
-    }
-  }
+var str = { type: "string" };
+var flag = { type: "boolean" };
+var choice = (...values) => ({ ...str, enum: values });
+var int = (minimum, maximum) => ({ type: "integer", minimum, maximum });
+var array = (items) => ({ type: "array", items });
+function object(properties, required2 = []) {
+  return { type: "object", properties, required: required2, additionalProperties: false };
+}
+function tool(name, description, properties = {}, required2 = [], readOnly = false) {
+  return {
+    name: "flutter_manager_" + name,
+    description,
+    inputSchema: object(properties, required2),
+    annotations: { readOnlyHint: readOnly }
+  };
+}
+var read = (name, description, properties, required2) => tool(name, description, properties, required2, true);
+var projectPath = { ...str, description: "Absolute managed project path. Defaults to the selection unless specified." };
+var project = { projectPath };
+var page = { offset: int(0), limit: int(1, 100) };
+var file = { filePath: str };
+var task = { ...project, taskId: str };
+var consoleTab = { ...project, tabId: str };
+var cursor = { afterCursor: int(0), afterLogLength: int(0) };
+var tail = { ...consoleTab, tailChars: int(0, 2e4) };
+var account = {
+  projectPath: { ...str, description: "Explicit managed project credential scope. Omit for the shared account, regardless of UI selection." }
+};
+var store = choice("huawei", "honor", "oppo", "vivo", "xiaomi", "tencent");
+var packageName = str;
+var versionCode = int(1);
+var operation = { operationId: str };
+var runMode = choice("debug", "release");
+var runOptions = {
+  ...project,
+  deviceId: { ...str, description: "Required on first run. Use the device the user chose, even if only one is connected." },
+  flavor: { ...str, description: "One run flavor. Native Android keeps build flavors separate." },
+  runMode,
+  openConsole: flag
+};
+var buildOptions = {
+  ...project,
+  target: choice("apk", "appbundle", "ios", "macos", "windows"),
+  mode: choice("debug", "profile", "release"),
+  flavors: array(str),
+  androidTargetPlatform: str,
+  cleanBeforeBuild: { type: "boolean", enum: [false], description: "Cleanup is unavailable. Only false is accepted." }
+};
+var signing = { outputDirectory: str, outputNamePrefix: str, outputNameSuffix: str };
+var installType = choice("public", "password", "invite");
+var tools = [
+  read("get_capabilities", "List App commands, allowed actions, platform and API version."),
+  read("get_operation", "Read progress or terminal result of an accepted operation.", operation, ["operationId"]),
+  tool("cancel_operation", "Cancel an active MCP build, project creation, SDK download or Pgyer/fir.im upload by operationId. Check get_operation until terminal. Preserves generated files.", operation, ["operationId"]),
+  read("list_operations", "List recent operations in this App process, including failures and cancellations."),
+  read("get_mcp_status", "Read local listener status, App version, server and Skill paths. No authentication values."),
+  tool("export_mcp_bundle", "Prepare the bundled stdio server and matching Skill together in an existing directory. No credentials or client configuration, no file replacement.", { parentDirectory: str }, ["parentDirectory"]),
+  read("get_settings", "Read appearance, console options, installer path, signing preferences and distribution readiness."),
+  read("get_environment", "Read FVM, global and actual Flutter versions, installations, cache, mirrors, updates and download progress."),
+  read("get_system_path", "Read the system PATH entries used by the environment guide."),
+  read(
+    "list_releases",
+    "Filter Flutter releases by channel, version substring and installation status. Page size defaults to 50.",
+    { ...page, channel: choice("stable", "beta", "dev"), query: str, installed: flag }
+  ),
+  read(
+    "list_projects",
+    "List managed Flutter and native Android projects, including devices, tags, SDKs and flavors. Use inspect_project for the on-disk version.",
+    { query: str, tag: str, type: choice("flutter", "android") }
+  ),
+  read("get_current_project", "Read the currently selected project."),
+  read("get_project_config", "Read saved project options and session run mode. Credential values are unavailable.", project),
+  read(
+    "inspect_project",
+    "Inspect an existing Flutter or native Gradle directory without adding or selecting it. Read version, package id, module and icon.",
+    { projectPath: str },
+    ["projectPath"]
+  ),
+  read("inspect_startup_lock", "Inspect owners of a managed Flutter SDK startup lock without stopping any process.", project),
+  read("search_packages", "Search pub packages and read version, description and download counts.", { query: str }, ["query"]),
+  read("list_android_devices", "List ADB devices, model and authorization/online state."),
+  read("list_console_tabs", "List console tabs, device, mode and log lengths. Omit projectPath for all tabs.", project),
+  read("read_console", "Read an individual tab or combined project log and active task IDs. Supports cursor-based deltas.", { ...tail, ...cursor }),
+  read("search_console", "Find case-insensitive text with surrounding context, optionally within one tab.", { ...consoleTab, query: str, ...page }, ["query"]),
+  read("get_runtime_status", "Read run state, device tasks, VM service, cursor and a log tail.", tail),
+  read("list_running_projects", "List projects with active commands."),
+  read(
+    "wait_for_runtime_change",
+    "Wait for a change and return incremental log and task state for the same project and tab.",
+    { ...tail, ...cursor, timeoutMs: int(1e3, 3e4) }
+  ),
+  read("get_log_history", "List paths in the App's log viewer history."),
+  read(
+    "parse_log",
+    "Parse a selected .log or .txt file, optionally decrypt, search and page through entries. Poll get_operation.",
+    { ...file, isEncrypted: flag, query: str, offset: int(0), limit: int(1, 1e3) },
+    ["filePath"]
+  ),
+  read(
+    "scan_artifacts",
+    "List build artifacts including duplicate copies, or request every file with deduplicate=false.",
+    { ...project, deduplicate: flag, query: str, type: choice("apk", "aab", "ipa", "hap", "dmg", "pkg", "msix", "exe", "zip"), platform: str }
+  ),
+  read("inspect_artifact", "Read a local distribution package's metadata and SHA-256. Poll get_operation.", file, ["filePath"]),
+  read("build_history", "Read recorded sessions and artifacts for this project.", project),
+  read("get_apk_info", "Inspect a local APK's name, package, version, channels, size and availability of metadata.", file, ["filePath"]),
+  read("get_signing_config", "Read signing paths, alias, naming preferences and task state. Passwords and their history are excluded."),
+  read("get_distribution_accounts", "List availability of global and project accounts for Pgyer and fir.im."),
+  read("get_upload_status", "Read transfer progress, file receipt phase and download URLs for project and standalone uploads."),
+  read("get_store_profiles", "Read the six stores' configuration or pending authorization status silently. No account fallback.", account),
+  read("scan_store_artifacts", "Scan all project release APKs by version and store without deduplication. Poll get_operation.", project, ["projectPath"]),
+  read(
+    "get_store_record",
+    "Read local notes and receipts for a project and version. For a manual APK omit projectPath and pass packageName.",
+    { projectPath: str, versionName: str, packageName },
+    ["versionName"]
+  ),
+  read(
+    "query_store_versions",
+    "Query one store's live online and/or review status. Default both. Poll get_operation. Check errors for partial results.",
+    { ...account, store, packageName, versionCode, kind: choice("online", "review", "both") },
+    ["store", "packageName"]
+  ),
+  read(
+    "store_upload_history",
+    "Read the account's local APK history. Optional package and SHA-256 filters. No upload handles.",
+    { ...account, store, packageName, sha256: str, ...page },
+    ["store"]
+  ),
+  read(
+    "list_store_drafts",
+    "Read Huawei or Honor draft package metadata. Poll get_operation.",
+    { ...account, store: choice("huawei", "honor"), packageName },
+    ["store", "packageName"]
+  ),
+  read(
+    "get_oppo_task",
+    "Refresh an existing OPPO publishing task by package and version code. Poll get_operation.",
+    { ...account, packageName, versionCode },
+    ["packageName", "versionCode"]
+  ),
+  read("list_browsers", "List installed browsers supported by the store website menu."),
+  tool("distribution_action", "Open App Store Connect, Play Console, Pgyer/fir.im account pages or Transporter without submitting. Transporter accepts an optional IPA or PKG.", {
+    action: choice("app_store_connect", "google_play", "pgyer_settings", "fir_settings", "transporter"),
+    ...file
+  }, ["action"]),
+  tool(
+    "open_store_website",
+    "Open a store's official site with the default or a listed browser.",
+    { store, browserPath: str },
+    ["store"]
+  ),
+  tool("select_project", "Select a managed project.", project, ["projectPath"]),
+  tool("list_devices", "Select the given project and list compatible devices, selection and loading state.", project),
+  tool("run", "Run Flutter or native Android on the user-selected device. Verify with get_runtime_status.", runOptions),
+  tool("rerun", "Restart the run for the target project and device, preserving other sessions.", runOptions),
+  tool("hot_reload", "Send a hot reload to an active Flutter Debug task.", task),
+  tool("hot_restart", "Restart Dart state in an active Flutter Debug task.", task),
+  tool("stop", "Stop one specific project task. Specify taskId when several are running.", task),
+  tool("pub_get", "Run flutter pub get for a Flutter project.", project),
+  tool("devtools", "Open DevTools for a running Flutter Debug task with a VM service.", task),
+  tool(
+    "install_apk",
+    "Install an explicit APK on the user's chosen online Android device.",
+    { ...file, deviceId: str },
+    ["filePath", "deviceId"]
+  ),
+  tool(
+    "upload_pgyer",
+    "Distribute an explicit APK/IPA using saved project settings only on user request. Poll get_operation.",
+    { ...project, ...file },
+    ["filePath"]
+  ),
+  tool(
+    "upload_fir",
+    "Distribute an explicit APK/IPA to fir.im using project settings only on user request. Poll get_operation.",
+    { ...project, ...file },
+    ["filePath"]
+  ),
+  tool("upload_bugly", "Send existing Bugly symbols for a named flavor on user request.", { ...project, flavor: str }, ["flavor"]),
+  tool("cancel_upload", "Cancel only the identified MCP transfer. After file receipt this only stops waiting for the result.", operation, ["operationId"]),
+  tool(
+    "file_action",
+    "Open a project, build folder, IDE or reveal a file.",
+    { ...project, ...file, action: choice("project_folder", "build_folder", "apk_folder", "vscode", "android_studio", "android_project", "ios_project", "macos_project", "windows_project", "reveal") },
+    ["action"]
+  ),
+  tool("environment_action", "Run diagnostics, test or select an App mirror.", {
+    action: choice("set_mirror", "test_mirror", "test_all", "fastest_mirror", "diagnose"),
+    mirrorId: str
+  }, ["action"]),
+  tool("build", "Build Flutter or native Android using explicit or saved options. Skips cleanup and automatic symbol uploads. Poll get_operation.", buildOptions),
+  tool("configure_project", "Configure ordinary build, run and distribution preferences. Native Android uses runFlavor independently of flavors. Poll get_operation.", {
+    ...buildOptions,
+    deviceId: { type: ["string", "null"] },
+    runMode,
+    runFlavor: str,
+    pgyer: object({ installType, updateDescription: str }),
+    fir: object({ appName: str, bundleId: str, changelog: str }),
+    bugly: object({ bundleId: str, version: str, buildNo: str })
+  }),
+  tool("project_action", "Register an existing project, refresh metadata, relocate a missing project, rename, tag or refresh Bugly metadata.", {
+    ...project,
+    action: choice("add", "refresh", "relocate", "rename", "tags", "add_tag", "refresh_bugly"),
+    newPath: str,
+    alias: str,
+    tag: str,
+    tags: array(str)
+  }, ["action"]),
+  tool("sdk_action", "Manage Flutter SDK installations, FVM location, update notices and SDK directories. Use the installed SDK directory name for set_global and open_sdk.", {
+    action: choice("refresh", "refresh_releases", "install_fvm", "update_fvm", "use_local_fvm", "install", "set_global", "cache_size", "open_fvm", "open_global", "open_sdk", "ignore_fvm_update", "ignore_flutter_update", "cancel_download"),
+    version: str,
+    path: str
+  }, ["action"]),
+  tool("create_project", "Create and register a Flutter project in a new directory. Only installed SDK paths are accepted. Obtain approval for production dependencies. Poll get_operation.", {
+    name: str,
+    parentDirectory: str,
+    directoryName: str,
+    organization: str,
+    alias: str,
+    description: str,
+    version: str,
+    buildNumber: str,
+    pinSdk: flag,
+    sdkDirectory: str,
+    sdkVersion: str,
+    pubGet: flag,
+    offline: flag,
+    platforms: array(choice("android", "ios", "web", "macos", "windows", "linux", "darwin")),
+    template: choice("app", "module", "package", "plugin", "packageFfi", "pluginFfi"),
+    androidLanguage: choice("java", "kotlin"),
+    starter: choice("standard", "empty", "sample"),
+    sampleId: str,
+    dependencies: array(object({ name: str, constraint: str, development: flag }, ["name", "constraint"]))
+  }, ["name", "parentDirectory", "directoryName"]),
+  read("dependencies", "Read a Flutter project's dependency names, sections and constraints. Poll get_operation.", project),
+  tool(
+    "console_action",
+    "Open the project console or open/select a tab that belongs to the project.",
+    { ...consoleTab, action: choice("open", "open_tab", "select") },
+    ["action"]
+  ),
+  tool("settings", "Update ordinary App console and appearance preferences. Poll get_operation.", {
+    autoOpenConsoleWindow: flag,
+    showMainWindowConsole: flag,
+    showConsoleQuickCommands: flag,
+    buildOpensConsoleWindow: flag,
+    themeMode: choice("system", "light", "dark"),
+    innoCompilerPath: str
+  }),
+  tool(
+    "package_macos",
+    "Generate new DMGs from an existing macOS Release app without replacing files. Poll get_operation.",
+    { ...project, architectures: array(choice("arm64", "x86_64")) },
+    ["architectures"]
+  ),
+  tool(
+    "package_windows",
+    "Generate a new Inno Setup installer from a Windows Release build in its own directory. Poll get_operation.",
+    { ...project, innoCompilerPath: str }
+  ),
+  read(
+    "signing_info",
+    "Read public certificate fingerprints and validity from APK or keystore. The saved passphrase can only be used with the matching saved keystore. Poll get_operation.",
+    { ...file, useSavedPassphrase: flag },
+    ["filePath"]
+  ),
+  tool(
+    "sign_apk",
+    "Sign a local APK to a new output using saved signing credentials. Keep the original. Poll get_operation.",
+    { ...file, ...signing, outputName: str },
+    ["filePath"]
+  ),
+  tool(
+    "sign_apks",
+    "Batch sign explicit APKs using saved credentials. Each output gets a unique name. Poll get_operation and inspect each result.",
+    { ...signing, files: array(object({ ...file, outputName: str }, ["filePath"])) },
+    ["files"]
+  ),
+  tool("upload_local_apk", "On explicit user request, distribute a standalone APK using a global or named project account. Never selects or updates a project. Password mode requires a saved project install password. Poll get_operation.", {
+    ...file,
+    channel: choice("pgyer", "fir"),
+    accountProjectPath: str,
+    appName: str,
+    notes: str,
+    installType
+  }, ["filePath", "channel"])
 ];
 
 // node_modules/zod/v4/core/core.js
@@ -7813,8 +7333,8 @@ function getEnumValues(entries) {
   const values = Object.entries(entries).filter(([k, _]) => numericValues.indexOf(+k) === -1).map(([_, v]) => v);
   return values;
 }
-function joinValues(array2, separator = "|") {
-  return array2.map((val) => stringifyPrimitive(val)).join(separator);
+function joinValues(array3, separator = "|") {
+  return array3.map((val) => stringifyPrimitive(val)).join(separator);
 }
 function jsonStringifyReplacer(_, value) {
   if (typeof value === "bigint")
@@ -7851,9 +7371,9 @@ function floatSafeRemainder(val, step) {
   return ratio - roundedRatio;
 }
 var EVALUATING = /* @__PURE__ */ Symbol("evaluating");
-function defineLazy(object3, key, getter) {
+function defineLazy(object4, key, getter) {
   let value = void 0;
-  Object.defineProperty(object3, key, {
+  Object.defineProperty(object4, key, {
     get() {
       if (value === EVALUATING) {
         return void 0;
@@ -7865,7 +7385,7 @@ function defineLazy(object3, key, getter) {
       return value;
     },
     set(v) {
-      Object.defineProperty(object3, key, {
+      Object.defineProperty(object4, key, {
         value: v
         // configurable: true,
       });
@@ -7913,14 +7433,14 @@ function promiseAllObject(promisesObj) {
 }
 function randomString(length = 10) {
   const chars = "abcdefghijklmnopqrstuvwxyz";
-  let str = "";
+  let str2 = "";
   for (let i = 0; i < length; i++) {
-    str += chars[Math.floor(Math.random() * chars.length)];
+    str2 += chars[Math.floor(Math.random() * chars.length)];
   }
-  return str;
+  return str2;
 }
-function esc(str) {
-  return JSON.stringify(str);
+function esc(str2) {
+  return JSON.stringify(str2);
 }
 function slugify(input) {
   return input.toLowerCase().trim().replace(/[^\w\s-]/g, "").replace(/[\s_-]+/g, "-").replace(/^-+|-+$/g, "");
@@ -8034,8 +7554,8 @@ var primitiveTypes = /* @__PURE__ */ new Set([
   "symbol",
   "undefined"
 ]);
-function escapeRegex(str) {
-  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function escapeRegex(str2) {
+  return str2.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 function clone(inst, def, params) {
   const cl = new inst._zod.constr(def ?? inst._zod.def);
@@ -12193,7 +11713,7 @@ var ZodType = /* @__PURE__ */ $constructor("ZodType", (inst, def) => {
       return nonoptional(this, params);
     },
     array() {
-      return array(this);
+      return array2(this);
     },
     or(arg) {
       return union([this, arg]);
@@ -12443,10 +11963,10 @@ var ZodNumber = /* @__PURE__ */ $constructor("ZodNumber", (inst, def) => {
       return this.check(_lte(value, params));
     },
     int(params) {
-      return this.check(int(params));
+      return this.check(int2(params));
     },
     safe(params) {
-      return this.check(int(params));
+      return this.check(int2(params));
     },
     positive(params) {
       return this.check(_gt(0, params));
@@ -12484,7 +12004,7 @@ var ZodNumberFormat = /* @__PURE__ */ $constructor("ZodNumberFormat", (inst, def
   $ZodNumberFormat.init(inst, def);
   ZodNumber.init(inst, def);
 });
-function int(params) {
+function int2(params) {
   return _int(ZodNumberFormat, params);
 }
 var ZodBoolean = /* @__PURE__ */ $constructor("ZodBoolean", (inst, def) => {
@@ -12542,7 +12062,7 @@ var ZodArray = /* @__PURE__ */ $constructor("ZodArray", (inst, def) => {
     }
   });
 });
-function array(element, params) {
+function array2(element, params) {
   return _array(ZodArray, element, params);
 }
 var ZodObject = /* @__PURE__ */ $constructor("ZodObject", (inst, def) => {
@@ -12594,7 +12114,7 @@ var ZodObject = /* @__PURE__ */ $constructor("ZodObject", (inst, def) => {
     }
   });
 });
-function object2(shape, params) {
+function object3(shape, params) {
   const def = {
     type: "object",
     shape: shape ?? {},
@@ -12945,10 +12465,10 @@ var TaskCreationParamsSchema = looseObject({
    */
   pollInterval: number2().optional()
 });
-var TaskMetadataSchema = object2({
+var TaskMetadataSchema = object3({
   ttl: number2().optional()
 });
-var RelatedTaskMetadataSchema = object2({
+var RelatedTaskMetadataSchema = object3({
   taskId: string2()
 });
 var RequestMetaSchema = looseObject({
@@ -12961,7 +12481,7 @@ var RequestMetaSchema = looseObject({
    */
   [RELATED_TASK_META_KEY]: RelatedTaskMetadataSchema.optional()
 });
-var BaseRequestParamsSchema = object2({
+var BaseRequestParamsSchema = object3({
   /**
    * See [General fields: `_meta`](/specification/draft/basic/index#meta) for notes on `_meta` usage.
    */
@@ -12979,18 +12499,18 @@ var TaskAugmentedRequestParamsSchema = BaseRequestParamsSchema.extend({
   task: TaskMetadataSchema.optional()
 });
 var isTaskAugmentedRequestParams = (value) => TaskAugmentedRequestParamsSchema.safeParse(value).success;
-var RequestSchema = object2({
+var RequestSchema = object3({
   method: string2(),
   params: BaseRequestParamsSchema.loose().optional()
 });
-var NotificationsParamsSchema = object2({
+var NotificationsParamsSchema = object3({
   /**
    * See [MCP specification](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/47339c03c143bb4ec01a26e721a1b8fe66634ebe/docs/specification/draft/basic/index.mdx#general-fields)
    * for notes on _meta usage.
    */
   _meta: RequestMetaSchema.optional()
 });
-var NotificationSchema = object2({
+var NotificationSchema = object3({
   method: string2(),
   params: NotificationsParamsSchema.loose().optional()
 });
@@ -13002,18 +12522,18 @@ var ResultSchema = looseObject({
   _meta: RequestMetaSchema.optional()
 });
 var RequestIdSchema = union([string2(), number2().int()]);
-var JSONRPCRequestSchema = object2({
+var JSONRPCRequestSchema = object3({
   jsonrpc: literal(JSONRPC_VERSION),
   id: RequestIdSchema,
   ...RequestSchema.shape
 }).strict();
 var isJSONRPCRequest = (value) => JSONRPCRequestSchema.safeParse(value).success;
-var JSONRPCNotificationSchema = object2({
+var JSONRPCNotificationSchema = object3({
   jsonrpc: literal(JSONRPC_VERSION),
   ...NotificationSchema.shape
 }).strict();
 var isJSONRPCNotification = (value) => JSONRPCNotificationSchema.safeParse(value).success;
-var JSONRPCResultResponseSchema = object2({
+var JSONRPCResultResponseSchema = object3({
   jsonrpc: literal(JSONRPC_VERSION),
   id: RequestIdSchema,
   result: ResultSchema
@@ -13030,10 +12550,10 @@ var ErrorCode;
   ErrorCode2[ErrorCode2["InternalError"] = -32603] = "InternalError";
   ErrorCode2[ErrorCode2["UrlElicitationRequired"] = -32042] = "UrlElicitationRequired";
 })(ErrorCode || (ErrorCode = {}));
-var JSONRPCErrorResponseSchema = object2({
+var JSONRPCErrorResponseSchema = object3({
   jsonrpc: literal(JSONRPC_VERSION),
   id: RequestIdSchema.optional(),
-  error: object2({
+  error: object3({
     /**
      * The error type that occurred.
      */
@@ -13073,7 +12593,7 @@ var CancelledNotificationSchema = NotificationSchema.extend({
   method: literal("notifications/cancelled"),
   params: CancelledNotificationParamsSchema
 });
-var IconSchema = object2({
+var IconSchema = object3({
   /**
    * URL or data URI for the icon.
    */
@@ -13088,7 +12608,7 @@ var IconSchema = object2({
    *
    * If not provided, the client should assume that the icon can be used at any size.
    */
-  sizes: array(string2()).optional(),
+  sizes: array2(string2()).optional(),
   /**
    * Optional specifier for the theme this icon is designed for. `light` indicates
    * the icon is designed to be used with a light background, and `dark` indicates
@@ -13098,7 +12618,7 @@ var IconSchema = object2({
    */
   theme: _enum(["light", "dark"]).optional()
 });
-var IconsSchema = object2({
+var IconsSchema = object3({
   /**
    * Optional set of sized icons that the client can display in a user interface.
    *
@@ -13110,9 +12630,9 @@ var IconsSchema = object2({
    * - `image/svg+xml` - SVG images (scalable but requires security precautions)
    * - `image/webp` - WebP images (modern, efficient format)
    */
-  icons: array(IconSchema).optional()
+  icons: array2(IconSchema).optional()
 });
-var BaseMetadataSchema = object2({
+var BaseMetadataSchema = object3({
   /** Intended for programmatic or logical use, but used as a display name in past specs or fallback */
   name: string2(),
   /**
@@ -13142,7 +12662,7 @@ var ImplementationSchema = BaseMetadataSchema.extend({
    */
   description: string2().optional()
 });
-var FormElicitationCapabilitySchema = intersection(object2({
+var FormElicitationCapabilitySchema = intersection(object3({
   applyDefaults: boolean2().optional()
 }), record(string2(), unknown()));
 var ElicitationCapabilitySchema = preprocess((value) => {
@@ -13152,7 +12672,7 @@ var ElicitationCapabilitySchema = preprocess((value) => {
     }
   }
   return value;
-}, intersection(object2({
+}, intersection(object3({
   form: FormElicitationCapabilitySchema.optional(),
   url: AssertObjectSchema.optional()
 }), record(string2(), unknown()).optional()));
@@ -13204,7 +12724,7 @@ var ServerTasksCapabilitySchema = looseObject({
     }).optional()
   }).optional()
 });
-var ClientCapabilitiesSchema = object2({
+var ClientCapabilitiesSchema = object3({
   /**
    * Experimental, non-standard capabilities that the client supports.
    */
@@ -13212,7 +12732,7 @@ var ClientCapabilitiesSchema = object2({
   /**
    * Present if the client supports sampling from an LLM.
    */
-  sampling: object2({
+  sampling: object3({
     /**
      * Present if the client supports context inclusion via includeContext parameter.
      * If not declared, servers SHOULD only use `includeContext: "none"` (or omit it).
@@ -13230,7 +12750,7 @@ var ClientCapabilitiesSchema = object2({
   /**
    * Present if the client supports listing roots.
    */
-  roots: object2({
+  roots: object3({
     /**
      * Whether the client supports issuing notifications for changes to the roots list.
      */
@@ -13257,7 +12777,7 @@ var InitializeRequestSchema = RequestSchema.extend({
   method: literal("initialize"),
   params: InitializeRequestParamsSchema
 });
-var ServerCapabilitiesSchema = object2({
+var ServerCapabilitiesSchema = object3({
   /**
    * Experimental, non-standard capabilities that the server supports.
    */
@@ -13273,7 +12793,7 @@ var ServerCapabilitiesSchema = object2({
   /**
    * Present if the server offers any prompt templates.
    */
-  prompts: object2({
+  prompts: object3({
     /**
      * Whether this server supports issuing notifications for changes to the prompt list.
      */
@@ -13282,7 +12802,7 @@ var ServerCapabilitiesSchema = object2({
   /**
    * Present if the server offers any resources to read.
    */
-  resources: object2({
+  resources: object3({
     /**
      * Whether this server supports clients subscribing to resource updates.
      */
@@ -13295,7 +12815,7 @@ var ServerCapabilitiesSchema = object2({
   /**
    * Present if the server offers any tools to call.
    */
-  tools: object2({
+  tools: object3({
     /**
      * Whether this server supports issuing notifications for changes to the tool list.
      */
@@ -13332,7 +12852,7 @@ var PingRequestSchema = RequestSchema.extend({
   method: literal("ping"),
   params: BaseRequestParamsSchema.optional()
 });
-var ProgressSchema = object2({
+var ProgressSchema = object3({
   /**
    * The progress thus far. This should increase every time progress is made, even if the total is unknown.
    */
@@ -13346,7 +12866,7 @@ var ProgressSchema = object2({
    */
   message: optional(string2())
 });
-var ProgressNotificationParamsSchema = object2({
+var ProgressNotificationParamsSchema = object3({
   ...NotificationsParamsSchema.shape,
   ...ProgressSchema.shape,
   /**
@@ -13376,7 +12896,7 @@ var PaginatedResultSchema = ResultSchema.extend({
   nextCursor: CursorSchema.optional()
 });
 var TaskStatusSchema = _enum(["working", "input_required", "completed", "failed", "cancelled"]);
-var TaskSchema = object2({
+var TaskSchema = object3({
   taskId: string2(),
   status: TaskStatusSchema,
   /**
@@ -13424,7 +12944,7 @@ var ListTasksRequestSchema = PaginatedRequestSchema.extend({
   method: literal("tasks/list")
 });
 var ListTasksResultSchema = PaginatedResultSchema.extend({
-  tasks: array(TaskSchema)
+  tasks: array2(TaskSchema)
 });
 var CancelTaskRequestSchema = RequestSchema.extend({
   method: literal("tasks/cancel"),
@@ -13433,7 +12953,7 @@ var CancelTaskRequestSchema = RequestSchema.extend({
   })
 });
 var CancelTaskResultSchema = ResultSchema.merge(TaskSchema);
-var ResourceContentsSchema = object2({
+var ResourceContentsSchema = object3({
   /**
    * The URI of this resource.
    */
@@ -13469,11 +12989,11 @@ var BlobResourceContentsSchema = ResourceContentsSchema.extend({
   blob: Base64Schema
 });
 var RoleSchema = _enum(["user", "assistant"]);
-var AnnotationsSchema = object2({
+var AnnotationsSchema = object3({
   /**
    * Intended audience(s) for the resource.
    */
-  audience: array(RoleSchema).optional(),
+  audience: array2(RoleSchema).optional(),
   /**
    * Importance hint for the resource, from 0 (least) to 1 (most).
    */
@@ -13483,7 +13003,7 @@ var AnnotationsSchema = object2({
    */
   lastModified: iso_exports.datetime({ offset: true }).optional()
 });
-var ResourceSchema = object2({
+var ResourceSchema = object3({
   ...BaseMetadataSchema.shape,
   ...IconsSchema.shape,
   /**
@@ -13516,7 +13036,7 @@ var ResourceSchema = object2({
    */
   _meta: optional(looseObject({}))
 });
-var ResourceTemplateSchema = object2({
+var ResourceTemplateSchema = object3({
   ...BaseMetadataSchema.shape,
   ...IconsSchema.shape,
   /**
@@ -13547,13 +13067,13 @@ var ListResourcesRequestSchema = PaginatedRequestSchema.extend({
   method: literal("resources/list")
 });
 var ListResourcesResultSchema = PaginatedResultSchema.extend({
-  resources: array(ResourceSchema)
+  resources: array2(ResourceSchema)
 });
 var ListResourceTemplatesRequestSchema = PaginatedRequestSchema.extend({
   method: literal("resources/templates/list")
 });
 var ListResourceTemplatesResultSchema = PaginatedResultSchema.extend({
-  resourceTemplates: array(ResourceTemplateSchema)
+  resourceTemplates: array2(ResourceTemplateSchema)
 });
 var ResourceRequestParamsSchema = BaseRequestParamsSchema.extend({
   /**
@@ -13569,7 +13089,7 @@ var ReadResourceRequestSchema = RequestSchema.extend({
   params: ReadResourceRequestParamsSchema
 });
 var ReadResourceResultSchema = ResultSchema.extend({
-  contents: array(union([TextResourceContentsSchema, BlobResourceContentsSchema]))
+  contents: array2(union([TextResourceContentsSchema, BlobResourceContentsSchema]))
 });
 var ResourceListChangedNotificationSchema = NotificationSchema.extend({
   method: literal("notifications/resources/list_changed"),
@@ -13595,7 +13115,7 @@ var ResourceUpdatedNotificationSchema = NotificationSchema.extend({
   method: literal("notifications/resources/updated"),
   params: ResourceUpdatedNotificationParamsSchema
 });
-var PromptArgumentSchema = object2({
+var PromptArgumentSchema = object3({
   /**
    * The name of the argument.
    */
@@ -13609,7 +13129,7 @@ var PromptArgumentSchema = object2({
    */
   required: optional(boolean2())
 });
-var PromptSchema = object2({
+var PromptSchema = object3({
   ...BaseMetadataSchema.shape,
   ...IconsSchema.shape,
   /**
@@ -13619,7 +13139,7 @@ var PromptSchema = object2({
   /**
    * A list of arguments to use for templating the prompt.
    */
-  arguments: optional(array(PromptArgumentSchema)),
+  arguments: optional(array2(PromptArgumentSchema)),
   /**
    * See [MCP specification](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/47339c03c143bb4ec01a26e721a1b8fe66634ebe/docs/specification/draft/basic/index.mdx#general-fields)
    * for notes on _meta usage.
@@ -13630,7 +13150,7 @@ var ListPromptsRequestSchema = PaginatedRequestSchema.extend({
   method: literal("prompts/list")
 });
 var ListPromptsResultSchema = PaginatedResultSchema.extend({
-  prompts: array(PromptSchema)
+  prompts: array2(PromptSchema)
 });
 var GetPromptRequestParamsSchema = BaseRequestParamsSchema.extend({
   /**
@@ -13646,7 +13166,7 @@ var GetPromptRequestSchema = RequestSchema.extend({
   method: literal("prompts/get"),
   params: GetPromptRequestParamsSchema
 });
-var TextContentSchema = object2({
+var TextContentSchema = object3({
   type: literal("text"),
   /**
    * The text content of the message.
@@ -13662,7 +13182,7 @@ var TextContentSchema = object2({
    */
   _meta: record(string2(), unknown()).optional()
 });
-var ImageContentSchema = object2({
+var ImageContentSchema = object3({
   type: literal("image"),
   /**
    * The base64-encoded image data.
@@ -13682,7 +13202,7 @@ var ImageContentSchema = object2({
    */
   _meta: record(string2(), unknown()).optional()
 });
-var AudioContentSchema = object2({
+var AudioContentSchema = object3({
   type: literal("audio"),
   /**
    * The base64-encoded audio data.
@@ -13702,7 +13222,7 @@ var AudioContentSchema = object2({
    */
   _meta: record(string2(), unknown()).optional()
 });
-var ToolUseContentSchema = object2({
+var ToolUseContentSchema = object3({
   type: literal("tool_use"),
   /**
    * The name of the tool to invoke.
@@ -13725,7 +13245,7 @@ var ToolUseContentSchema = object2({
    */
   _meta: record(string2(), unknown()).optional()
 });
-var EmbeddedResourceSchema = object2({
+var EmbeddedResourceSchema = object3({
   type: literal("resource"),
   resource: union([TextResourceContentsSchema, BlobResourceContentsSchema]),
   /**
@@ -13748,7 +13268,7 @@ var ContentBlockSchema = union([
   ResourceLinkSchema,
   EmbeddedResourceSchema
 ]);
-var PromptMessageSchema = object2({
+var PromptMessageSchema = object3({
   role: RoleSchema,
   content: ContentBlockSchema
 });
@@ -13757,13 +13277,13 @@ var GetPromptResultSchema = ResultSchema.extend({
    * An optional description for the prompt.
    */
   description: string2().optional(),
-  messages: array(PromptMessageSchema)
+  messages: array2(PromptMessageSchema)
 });
 var PromptListChangedNotificationSchema = NotificationSchema.extend({
   method: literal("notifications/prompts/list_changed"),
   params: NotificationsParamsSchema.optional()
 });
-var ToolAnnotationsSchema = object2({
+var ToolAnnotationsSchema = object3({
   /**
    * A human-readable title for the tool.
    */
@@ -13802,7 +13322,7 @@ var ToolAnnotationsSchema = object2({
    */
   openWorldHint: boolean2().optional()
 });
-var ToolExecutionSchema = object2({
+var ToolExecutionSchema = object3({
   /**
    * Indicates the tool's preference for task-augmented execution.
    * - "required": Clients MUST invoke the tool as a task
@@ -13813,7 +13333,7 @@ var ToolExecutionSchema = object2({
    */
   taskSupport: _enum(["required", "optional", "forbidden"]).optional()
 });
-var ToolSchema = object2({
+var ToolSchema = object3({
   ...BaseMetadataSchema.shape,
   ...IconsSchema.shape,
   /**
@@ -13824,20 +13344,20 @@ var ToolSchema = object2({
    * A JSON Schema 2020-12 object defining the expected parameters for the tool.
    * Must have type: 'object' at the root level per MCP spec.
    */
-  inputSchema: object2({
+  inputSchema: object3({
     type: literal("object"),
     properties: record(string2(), AssertObjectSchema).optional(),
-    required: array(string2()).optional()
+    required: array2(string2()).optional()
   }).catchall(unknown()),
   /**
    * An optional JSON Schema 2020-12 object defining the structure of the tool's output
    * returned in the structuredContent field of a CallToolResult.
    * Must have type: 'object' at the root level per MCP spec.
    */
-  outputSchema: object2({
+  outputSchema: object3({
     type: literal("object"),
     properties: record(string2(), AssertObjectSchema).optional(),
-    required: array(string2()).optional()
+    required: array2(string2()).optional()
   }).catchall(unknown()).optional(),
   /**
    * Optional additional tool information.
@@ -13857,7 +13377,7 @@ var ListToolsRequestSchema = PaginatedRequestSchema.extend({
   method: literal("tools/list")
 });
 var ListToolsResultSchema = PaginatedResultSchema.extend({
-  tools: array(ToolSchema)
+  tools: array2(ToolSchema)
 });
 var CallToolResultSchema = ResultSchema.extend({
   /**
@@ -13866,7 +13386,7 @@ var CallToolResultSchema = ResultSchema.extend({
    * If the Tool does not define an outputSchema, this field MUST be present in the result.
    * For backwards compatibility, this field is always present, but it may be empty.
    */
-  content: array(ContentBlockSchema).default([]),
+  content: array2(ContentBlockSchema).default([]),
   /**
    * An object containing structured tool output.
    *
@@ -13910,7 +13430,7 @@ var ToolListChangedNotificationSchema = NotificationSchema.extend({
   method: literal("notifications/tools/list_changed"),
   params: NotificationsParamsSchema.optional()
 });
-var ListChangedOptionsBaseSchema = object2({
+var ListChangedOptionsBaseSchema = object3({
   /**
    * If true, the list will be refreshed automatically when a list changed notification is received.
    * The callback will be called with the updated list.
@@ -13959,17 +13479,17 @@ var LoggingMessageNotificationSchema = NotificationSchema.extend({
   method: literal("notifications/message"),
   params: LoggingMessageNotificationParamsSchema
 });
-var ModelHintSchema = object2({
+var ModelHintSchema = object3({
   /**
    * A hint for a model name.
    */
   name: string2().optional()
 });
-var ModelPreferencesSchema = object2({
+var ModelPreferencesSchema = object3({
   /**
    * Optional hints to use for model selection.
    */
-  hints: array(ModelHintSchema).optional(),
+  hints: array2(ModelHintSchema).optional(),
   /**
    * How much to prioritize cost when selecting a model.
    */
@@ -13983,7 +13503,7 @@ var ModelPreferencesSchema = object2({
    */
   intelligencePriority: number2().min(0).max(1).optional()
 });
-var ToolChoiceSchema = object2({
+var ToolChoiceSchema = object3({
   /**
    * Controls when tools are used:
    * - "auto": Model decides whether to use tools (default)
@@ -13992,11 +13512,11 @@ var ToolChoiceSchema = object2({
    */
   mode: _enum(["auto", "required", "none"]).optional()
 });
-var ToolResultContentSchema = object2({
+var ToolResultContentSchema = object3({
   type: literal("tool_result"),
   toolUseId: string2().describe("The unique identifier for the corresponding tool call."),
-  content: array(ContentBlockSchema).default([]),
-  structuredContent: object2({}).loose().optional(),
+  content: array2(ContentBlockSchema).default([]),
+  structuredContent: object3({}).loose().optional(),
   isError: boolean2().optional(),
   /**
    * See [MCP specification](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/47339c03c143bb4ec01a26e721a1b8fe66634ebe/docs/specification/draft/basic/index.mdx#general-fields)
@@ -14012,9 +13532,9 @@ var SamplingMessageContentBlockSchema = discriminatedUnion("type", [
   ToolUseContentSchema,
   ToolResultContentSchema
 ]);
-var SamplingMessageSchema = object2({
+var SamplingMessageSchema = object3({
   role: RoleSchema,
-  content: union([SamplingMessageContentBlockSchema, array(SamplingMessageContentBlockSchema)]),
+  content: union([SamplingMessageContentBlockSchema, array2(SamplingMessageContentBlockSchema)]),
   /**
    * See [MCP specification](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/47339c03c143bb4ec01a26e721a1b8fe66634ebe/docs/specification/draft/basic/index.mdx#general-fields)
    * for notes on _meta usage.
@@ -14022,7 +13542,7 @@ var SamplingMessageSchema = object2({
   _meta: record(string2(), unknown()).optional()
 });
 var CreateMessageRequestParamsSchema = TaskAugmentedRequestParamsSchema.extend({
-  messages: array(SamplingMessageSchema),
+  messages: array2(SamplingMessageSchema),
   /**
    * The server's preferences for which model to select. The client MAY modify or omit this request.
    */
@@ -14046,7 +13566,7 @@ var CreateMessageRequestParamsSchema = TaskAugmentedRequestParamsSchema.extend({
    * The client MAY choose to sample fewer tokens than the requested maximum.
    */
   maxTokens: number2().int(),
-  stopSequences: array(string2()).optional(),
+  stopSequences: array2(string2()).optional(),
   /**
    * Optional metadata to pass through to the LLM provider. The format of this metadata is provider-specific.
    */
@@ -14055,7 +13575,7 @@ var CreateMessageRequestParamsSchema = TaskAugmentedRequestParamsSchema.extend({
    * Tools that the model may use during generation.
    * The client MUST return an error if this field is provided but ClientCapabilities.sampling.tools is not declared.
    */
-  tools: array(ToolSchema).optional(),
+  tools: array2(ToolSchema).optional(),
   /**
    * Controls how the model uses tools.
    * The client MUST return an error if this field is provided but ClientCapabilities.sampling.tools is not declared.
@@ -14110,15 +13630,15 @@ var CreateMessageResultWithToolsSchema = ResultSchema.extend({
   /**
    * Response content. May be a single block or array. May include ToolUseContent if stopReason is "toolUse".
    */
-  content: union([SamplingMessageContentBlockSchema, array(SamplingMessageContentBlockSchema)])
+  content: union([SamplingMessageContentBlockSchema, array2(SamplingMessageContentBlockSchema)])
 });
-var BooleanSchemaSchema = object2({
+var BooleanSchemaSchema = object3({
   type: literal("boolean"),
   title: string2().optional(),
   description: string2().optional(),
   default: boolean2().optional()
 });
-var StringSchemaSchema = object2({
+var StringSchemaSchema = object3({
   type: literal("string"),
   title: string2().optional(),
   description: string2().optional(),
@@ -14127,7 +13647,7 @@ var StringSchemaSchema = object2({
   format: _enum(["email", "uri", "date", "date-time"]).optional(),
   default: string2().optional()
 });
-var NumberSchemaSchema = object2({
+var NumberSchemaSchema = object3({
   type: _enum(["number", "integer"]),
   title: string2().optional(),
   description: string2().optional(),
@@ -14135,57 +13655,57 @@ var NumberSchemaSchema = object2({
   maximum: number2().optional(),
   default: number2().optional()
 });
-var UntitledSingleSelectEnumSchemaSchema = object2({
+var UntitledSingleSelectEnumSchemaSchema = object3({
   type: literal("string"),
   title: string2().optional(),
   description: string2().optional(),
-  enum: array(string2()),
+  enum: array2(string2()),
   default: string2().optional()
 });
-var TitledSingleSelectEnumSchemaSchema = object2({
+var TitledSingleSelectEnumSchemaSchema = object3({
   type: literal("string"),
   title: string2().optional(),
   description: string2().optional(),
-  oneOf: array(object2({
+  oneOf: array2(object3({
     const: string2(),
     title: string2()
   })),
   default: string2().optional()
 });
-var LegacyTitledEnumSchemaSchema = object2({
+var LegacyTitledEnumSchemaSchema = object3({
   type: literal("string"),
   title: string2().optional(),
   description: string2().optional(),
-  enum: array(string2()),
-  enumNames: array(string2()).optional(),
+  enum: array2(string2()),
+  enumNames: array2(string2()).optional(),
   default: string2().optional()
 });
 var SingleSelectEnumSchemaSchema = union([UntitledSingleSelectEnumSchemaSchema, TitledSingleSelectEnumSchemaSchema]);
-var UntitledMultiSelectEnumSchemaSchema = object2({
+var UntitledMultiSelectEnumSchemaSchema = object3({
   type: literal("array"),
   title: string2().optional(),
   description: string2().optional(),
   minItems: number2().optional(),
   maxItems: number2().optional(),
-  items: object2({
+  items: object3({
     type: literal("string"),
-    enum: array(string2())
+    enum: array2(string2())
   }),
-  default: array(string2()).optional()
+  default: array2(string2()).optional()
 });
-var TitledMultiSelectEnumSchemaSchema = object2({
+var TitledMultiSelectEnumSchemaSchema = object3({
   type: literal("array"),
   title: string2().optional(),
   description: string2().optional(),
   minItems: number2().optional(),
   maxItems: number2().optional(),
-  items: object2({
-    anyOf: array(object2({
+  items: object3({
+    anyOf: array2(object3({
       const: string2(),
       title: string2()
     }))
   }),
-  default: array(string2()).optional()
+  default: array2(string2()).optional()
 });
 var MultiSelectEnumSchemaSchema = union([UntitledMultiSelectEnumSchemaSchema, TitledMultiSelectEnumSchemaSchema]);
 var EnumSchemaSchema = union([LegacyTitledEnumSchemaSchema, SingleSelectEnumSchemaSchema, MultiSelectEnumSchemaSchema]);
@@ -14205,10 +13725,10 @@ var ElicitRequestFormParamsSchema = TaskAugmentedRequestParamsSchema.extend({
    * A restricted subset of JSON Schema.
    * Only top-level properties are allowed, without nesting.
    */
-  requestedSchema: object2({
+  requestedSchema: object3({
     type: literal("object"),
     properties: record(string2(), PrimitiveSchemaDefinitionSchema),
-    required: array(string2()).optional()
+    required: array2(string2()).optional()
   })
 });
 var ElicitRequestURLParamsSchema = TaskAugmentedRequestParamsSchema.extend({
@@ -14259,16 +13779,16 @@ var ElicitResultSchema = ResultSchema.extend({
    * Per MCP spec, content is "typically omitted" for decline/cancel actions.
    * We normalize null to undefined for leniency while maintaining type compatibility.
    */
-  content: preprocess((val) => val === null ? void 0 : val, record(string2(), union([string2(), number2(), boolean2(), array(string2())])).optional())
+  content: preprocess((val) => val === null ? void 0 : val, record(string2(), union([string2(), number2(), boolean2(), array2(string2())])).optional())
 });
-var ResourceTemplateReferenceSchema = object2({
+var ResourceTemplateReferenceSchema = object3({
   type: literal("ref/resource"),
   /**
    * The URI or URI template of the resource.
    */
   uri: string2()
 });
-var PromptReferenceSchema = object2({
+var PromptReferenceSchema = object3({
   type: literal("ref/prompt"),
   /**
    * The name of the prompt or prompt template
@@ -14280,7 +13800,7 @@ var CompleteRequestParamsSchema = BaseRequestParamsSchema.extend({
   /**
    * The argument's information
    */
-  argument: object2({
+  argument: object3({
     /**
      * The name of the argument
      */
@@ -14290,7 +13810,7 @@ var CompleteRequestParamsSchema = BaseRequestParamsSchema.extend({
      */
     value: string2()
   }),
-  context: object2({
+  context: object3({
     /**
      * Previously-resolved variables in a URI template or prompt.
      */
@@ -14306,7 +13826,7 @@ var CompleteResultSchema = ResultSchema.extend({
     /**
      * An array of completion values. Must not exceed 100 items.
      */
-    values: array(string2()).max(100),
+    values: array2(string2()).max(100),
     /**
      * The total number of completion options available. This can exceed the number of values actually sent in the response.
      */
@@ -14317,7 +13837,7 @@ var CompleteResultSchema = ResultSchema.extend({
     hasMore: optional(boolean2())
   })
 });
-var RootSchema = object2({
+var RootSchema = object3({
   /**
    * The URI identifying the root. This *must* start with file:// for now.
    */
@@ -14337,7 +13857,7 @@ var ListRootsRequestSchema = RequestSchema.extend({
   params: BaseRequestParamsSchema.optional()
 });
 var ListRootsResultSchema = ResultSchema.extend({
-  roots: array(RootSchema)
+  roots: array2(RootSchema)
 });
 var RootsListChangedNotificationSchema = NotificationSchema.extend({
   method: literal("notifications/roots/list_changed"),
@@ -14508,12 +14028,12 @@ var Protocol = class {
     this._taskMessageQueue = _options?.taskMessageQueue;
     if (this._taskStore) {
       this.setRequestHandler(GetTaskRequestSchema, async (request, extra) => {
-        const task = await this._taskStore.getTask(request.params.taskId, extra.sessionId);
-        if (!task) {
+        const task2 = await this._taskStore.getTask(request.params.taskId, extra.sessionId);
+        if (!task2) {
           throw new McpError(ErrorCode.InvalidParams, "Failed to retrieve task: Task not found");
         }
         return {
-          ...task
+          ...task2
         };
       });
       this.setRequestHandler(GetTaskPayloadRequestSchema, async (request, extra) => {
@@ -14544,15 +14064,15 @@ var Protocol = class {
               await this._transport?.send(queuedMessage.message, { relatedRequestId: extra.requestId });
             }
           }
-          const task = await this._taskStore.getTask(taskId, extra.sessionId);
-          if (!task) {
+          const task2 = await this._taskStore.getTask(taskId, extra.sessionId);
+          if (!task2) {
             throw new McpError(ErrorCode.InvalidParams, `Task not found: ${taskId}`);
           }
-          if (!isTerminal(task.status)) {
+          if (!isTerminal(task2.status)) {
             await this._waitForTaskUpdate(taskId, extra.signal);
             return await handleTaskResult();
           }
-          if (isTerminal(task.status)) {
+          if (isTerminal(task2.status)) {
             const result = await this._taskStore.getTaskResult(taskId, extra.sessionId);
             this._clearTaskQueue(taskId);
             return {
@@ -14583,12 +14103,12 @@ var Protocol = class {
       });
       this.setRequestHandler(CancelTaskRequestSchema, async (request, extra) => {
         try {
-          const task = await this._taskStore.getTask(request.params.taskId, extra.sessionId);
-          if (!task) {
+          const task2 = await this._taskStore.getTask(request.params.taskId, extra.sessionId);
+          if (!task2) {
             throw new McpError(ErrorCode.InvalidParams, `Task not found: ${request.params.taskId}`);
           }
-          if (isTerminal(task.status)) {
-            throw new McpError(ErrorCode.InvalidParams, `Cannot cancel task in terminal status: ${task.status}`);
+          if (isTerminal(task2.status)) {
+            throw new McpError(ErrorCode.InvalidParams, `Cannot cancel task in terminal status: ${task2.status}`);
           }
           await this._taskStore.updateTaskStatus(request.params.taskId, "cancelled", "Client cancelled task execution.", extra.sessionId);
           this._clearTaskQueue(request.params.taskId);
@@ -14654,11 +14174,11 @@ var Protocol = class {
    *
    * The Protocol object assumes ownership of the Transport, replacing any callbacks that have already been set, and expects that it is the only user of the Transport instance going forward.
    */
-  async connect(transport2) {
+  async connect(transport) {
     if (this._transport) {
       throw new Error("Already connected to a transport. Call close() before connecting to a new transport, or use a separate Protocol instance per connection.");
     }
-    this._transport = transport2;
+    this._transport = transport;
     const _onclose = this.transport?.onclose;
     this._transport.onclose = () => {
       _onclose?.();
@@ -14876,10 +14396,10 @@ var Protocol = class {
     if (isJSONRPCResultResponse(response) && response.result && typeof response.result === "object") {
       const result = response.result;
       if (result.task && typeof result.task === "object") {
-        const task = result.task;
-        if (typeof task.taskId === "string") {
+        const task2 = result.task;
+        if (typeof task2.taskId === "string") {
           isTaskResponse = true;
-          this._taskProgressTokens.set(task.taskId, messageId);
+          this._taskProgressTokens.set(task2.taskId, messageId);
         }
       }
     }
@@ -14930,8 +14450,8 @@ var Protocol = class {
    * @experimental Use `client.experimental.tasks.requestStream()` to access this method.
    */
   async *requestStream(request, resultSchema, options) {
-    const { task } = options ?? {};
-    if (!task) {
+    const { task: task2 } = options ?? {};
+    if (!task2) {
       try {
         const result = await this.request(request, resultSchema, options);
         yield { type: "result", result };
@@ -14953,18 +14473,18 @@ var Protocol = class {
         throw new McpError(ErrorCode.InternalError, "Task creation did not return a task");
       }
       while (true) {
-        const task2 = await this.getTask({ taskId }, options);
-        yield { type: "taskStatus", task: task2 };
-        if (isTerminal(task2.status)) {
-          if (task2.status === "completed") {
+        const task3 = await this.getTask({ taskId }, options);
+        yield { type: "taskStatus", task: task3 };
+        if (isTerminal(task3.status)) {
+          if (task3.status === "completed") {
             const result = await this.getTaskResult({ taskId }, resultSchema, options);
             yield { type: "result", result };
-          } else if (task2.status === "failed") {
+          } else if (task3.status === "failed") {
             yield {
               type: "error",
               error: new McpError(ErrorCode.InternalError, `Task ${taskId} failed`)
             };
-          } else if (task2.status === "cancelled") {
+          } else if (task3.status === "cancelled") {
             yield {
               type: "error",
               error: new McpError(ErrorCode.InternalError, `Task ${taskId} was cancelled`)
@@ -14972,12 +14492,12 @@ var Protocol = class {
           }
           return;
         }
-        if (task2.status === "input_required") {
+        if (task3.status === "input_required") {
           const result = await this.getTaskResult({ taskId }, resultSchema, options);
           yield { type: "result", result };
           return;
         }
-        const pollInterval = task2.pollInterval ?? this._options?.defaultTaskPollInterval ?? 1e3;
+        const pollInterval = task3.pollInterval ?? this._options?.defaultTaskPollInterval ?? 1e3;
         await new Promise((resolve) => setTimeout(resolve, pollInterval));
         options?.signal?.throwIfAborted();
       }
@@ -14994,7 +14514,7 @@ var Protocol = class {
    * Do not use this method to emit notifications! Use notification() instead.
    */
   request(request, resultSchema, options) {
-    const { relatedRequestId, resumptionToken, onresumptiontoken, task, relatedTask } = options ?? {};
+    const { relatedRequestId, resumptionToken, onresumptiontoken, task: task2, relatedTask } = options ?? {};
     return new Promise((resolve, reject) => {
       const earlyReject = (error2) => {
         reject(error2);
@@ -15006,7 +14526,7 @@ var Protocol = class {
       if (this._options?.enforceStrictCapabilities === true) {
         try {
           this.assertCapabilityForMethod(request.method);
-          if (task) {
+          if (task2) {
             this.assertTaskCapability(request.method);
           }
         } catch (e) {
@@ -15031,10 +14551,10 @@ var Protocol = class {
           }
         };
       }
-      if (task) {
+      if (task2) {
         jsonrpcRequest.params = {
           ...jsonrpcRequest.params,
-          task
+          task: task2
         };
       }
       if (relatedTask) {
@@ -15328,9 +14848,9 @@ var Protocol = class {
   async _waitForTaskUpdate(taskId, signal) {
     let interval = this._options?.defaultTaskPollInterval ?? 1e3;
     try {
-      const task = await this._taskStore?.getTask(taskId);
-      if (task?.pollInterval) {
-        interval = task.pollInterval;
+      const task2 = await this._taskStore?.getTask(taskId);
+      if (task2?.pollInterval) {
+        interval = task2.pollInterval;
       }
     } catch {
     }
@@ -15362,22 +14882,22 @@ var Protocol = class {
         }, sessionId);
       },
       getTask: async (taskId) => {
-        const task = await taskStore.getTask(taskId, sessionId);
-        if (!task) {
+        const task2 = await taskStore.getTask(taskId, sessionId);
+        if (!task2) {
           throw new McpError(ErrorCode.InvalidParams, "Failed to retrieve task: Task not found");
         }
-        return task;
+        return task2;
       },
       storeTaskResult: async (taskId, status, result) => {
         await taskStore.storeTaskResult(taskId, status, result, sessionId);
-        const task = await taskStore.getTask(taskId, sessionId);
-        if (task) {
+        const task2 = await taskStore.getTask(taskId, sessionId);
+        if (task2) {
           const notification = TaskStatusNotificationSchema.parse({
             method: "notifications/tasks/status",
-            params: task
+            params: task2
           });
           await this.notification(notification);
-          if (isTerminal(task.status)) {
+          if (isTerminal(task2.status)) {
             this._cleanupTaskProgressHandler(taskId);
           }
         }
@@ -15386,12 +14906,12 @@ var Protocol = class {
         return taskStore.getTaskResult(taskId, sessionId);
       },
       updateTaskStatus: async (taskId, status, statusMessage) => {
-        const task = await taskStore.getTask(taskId, sessionId);
-        if (!task) {
+        const task2 = await taskStore.getTask(taskId, sessionId);
+        if (!task2) {
           throw new McpError(ErrorCode.InvalidParams, `Task "${taskId}" not found - it may have been cleaned up`);
         }
-        if (isTerminal(task.status)) {
-          throw new McpError(ErrorCode.InvalidParams, `Cannot update task "${taskId}" from terminal status "${task.status}" to "${status}". Terminal states (completed, failed, cancelled) cannot transition to other states.`);
+        if (isTerminal(task2.status)) {
+          throw new McpError(ErrorCode.InvalidParams, `Cannot update task "${taskId}" from terminal status "${task2.status}" to "${status}". Terminal states (completed, failed, cancelled) cannot transition to other states.`);
         }
         await taskStore.updateTaskStatus(taskId, status, statusMessage, sessionId);
         const updatedTask = await taskStore.getTask(taskId, sessionId);
@@ -15406,8 +14926,8 @@ var Protocol = class {
           }
         }
       },
-      listTasks: (cursor) => {
-        return taskStore.listTasks(cursor, sessionId);
+      listTasks: (cursor2) => {
+        return taskStore.listTasks(cursor2, sessionId);
       }
     };
   }
@@ -15697,8 +15217,8 @@ var ExperimentalServerTasks = class {
    *
    * @experimental
    */
-  async listTasks(cursor, options) {
-    return this._server.listTasks(cursor ? { cursor } : void 0, options);
+  async listTasks(cursor2, options) {
+    return this._server.listTasks(cursor2 ? { cursor: cursor2 } : void 0, options);
   }
   /**
    * Cancels a running task.
@@ -16057,8 +15577,8 @@ var Server = class extends Protocol {
         const result = await this.request({ method: "elicitation/create", params: formParams }, ElicitResultSchema, options);
         if (result.action === "accept" && result.content && formParams.requestedSchema) {
           try {
-            const validator = this._jsonSchemaValidator.getValidator(formParams.requestedSchema);
-            const validationResult = validator(result.content);
+            const validator2 = this._jsonSchemaValidator.getValidator(formParams.requestedSchema);
+            const validationResult = validator2(result.content);
             if (!validationResult.valid) {
               throw new McpError(ErrorCode.InvalidParams, `Elicitation response content does not match requested schema: ${validationResult.errorMessage}`);
             }
@@ -16224,284 +15744,50 @@ var StdioServerTransport = class {
 var port = Number(process.env.FLUTTER_MANAGER_PORT ?? "17891");
 var host = process.env.FLUTTER_MANAGER_HOST ?? "127.0.0.1";
 var token = process.env.FLUTTER_MANAGER_TOKEN ?? "";
+if (!["127.0.0.1", "localhost"].includes(host) || !Number.isInteger(port) || port < 1 || port > 65535) {
+  throw new Error("Flutter Manager requires a valid localhost port");
+}
 var baseUrl = `http://${host}:${port}`;
-var projectPathProperty = {
-  type: "string",
-  description: "Flutter project path. If omitted, the app uses the selected project."
-};
-var deviceIdProperty = {
-  type: "string",
-  description: "Flutter device id, for example an Android device serial."
-};
-var flavorProperty = {
-  type: "string",
-  description: "Android flavor to pass to flutter run, for example android or huawei."
-};
-var openConsoleProperty = {
-  type: "boolean",
-  description: "Whether Flutter Manager should open the console window. Defaults to true for run/rerun."
-};
-var tailCharsProperty = {
-  type: "integer",
-  minimum: 0,
-  maximum: 2e4,
-  description: "Maximum console characters to return. Defaults to 4000 for runtime status."
-};
-var tools = [
-  ...extendedTools,
-  {
-    name: "flutter_manager_list_projects",
-    description: "List Flutter projects managed by Flutter Manager.",
-    inputSchema: {
-      type: "object",
-      properties: {}
-    }
-  },
-  {
-    name: "flutter_manager_get_current_project",
-    description: "Get the currently selected Flutter project.",
-    inputSchema: {
-      type: "object",
-      properties: {}
-    }
-  },
-  {
-    name: "flutter_manager_select_project",
-    description: "Select a managed Flutter project by path.",
-    inputSchema: {
-      type: "object",
-      properties: { projectPath: projectPathProperty },
-      required: ["projectPath"]
-    }
-  },
-  {
-    name: "flutter_manager_list_devices",
-    description: "List Flutter devices detected by Flutter Manager.",
-    inputSchema: {
-      type: "object",
-      properties: { projectPath: projectPathProperty }
-    }
-  },
-  {
-    name: "flutter_manager_run",
-    description: "Start Flutter run for a project.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        projectPath: projectPathProperty,
-        deviceId: deviceIdProperty,
-        flavor: flavorProperty,
-        openConsole: openConsoleProperty
-      }
-    }
-  },
-  {
-    name: "flutter_manager_rerun",
-    description: "Stop the current Flutter run and start it again.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        projectPath: projectPathProperty,
-        deviceId: deviceIdProperty,
-        flavor: flavorProperty,
-        openConsole: openConsoleProperty
-      }
-    }
-  },
-  {
-    name: "flutter_manager_hot_reload",
-    description: "Send Flutter hot reload (r) to the running project.",
-    inputSchema: {
-      type: "object",
-      properties: { projectPath: projectPathProperty }
-    }
-  },
-  {
-    name: "flutter_manager_hot_restart",
-    description: "Send Flutter hot restart (R) to the running project.",
-    inputSchema: {
-      type: "object",
-      properties: { projectPath: projectPathProperty }
-    }
-  },
-  {
-    name: "flutter_manager_stop",
-    description: "Stop a running task. Provide taskId, or projectPath to stop the first task for that project.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        projectPath: projectPathProperty,
-        taskId: {
-          type: "string",
-          description: "Optional task id returned by read_console."
-        }
-      }
-    }
-  },
-  {
-    name: "flutter_manager_read_console",
-    description: "Read the command console output and running tasks.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        projectPath: projectPathProperty,
-        afterLogLength: {
-          type: "integer",
-          minimum: 0,
-          description: "Return console output after this previous log length."
-        },
-        tailChars: tailCharsProperty
-      }
-    }
-  },
-  {
-    name: "flutter_manager_list_running_projects",
-    description: "List projects that currently have running commands.",
-    inputSchema: {
-      type: "object",
-      properties: {}
-    }
-  },
-  {
-    name: "flutter_manager_get_runtime_status",
-    description: "Get concise runtime state, tasks, VM service URL, cursor, and console tail for a project.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        projectPath: projectPathProperty,
-        tailChars: tailCharsProperty
-      }
-    }
-  },
-  {
-    name: "flutter_manager_wait_for_runtime_change",
-    description: "Wait until project logs or running tasks change, then return an incremental runtime snapshot.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        projectPath: projectPathProperty,
-        afterCursor: {
-          type: "integer",
-          minimum: 0,
-          description: "Cursor returned by get_runtime_status or a previous wait call."
-        },
-        afterLogLength: {
-          type: "integer",
-          minimum: 0,
-          description: "Previous logLength used to return only new console output."
-        },
-        timeoutMs: {
-          type: "integer",
-          minimum: 1e3,
-          maximum: 3e4,
-          description: "Long-poll timeout in milliseconds. Defaults to 15000."
-        },
-        tailChars: tailCharsProperty
-      }
-    }
-  },
-  {
-    name: "flutter_manager_pub_get",
-    description: "Run flutter pub get for a project.",
-    inputSchema: {
-      type: "object",
-      properties: { projectPath: projectPathProperty }
-    }
-  },
-  {
-    name: "flutter_manager_clean",
-    description: "Run flutter clean for a project.",
-    inputSchema: {
-      type: "object",
-      properties: { projectPath: projectPathProperty }
-    }
-  },
-  {
-    name: "flutter_manager_build",
-    description: "Build a project with explicit or saved options. Returns operationId; poll get_operation for success/failure.",
-    inputSchema: {
-      type: "object",
-      properties: { "projectPath": { "type": "string", "description": "Managed project path; defaults to selected project." }, "target": { "type": "string", "enum": ["apk", "appbundle", "ios", "macos", "windows"] }, "mode": { "type": "string", "enum": ["debug", "profile", "release"] }, "flavors": { "type": "array", "items": { "type": "string" } }, "cleanBeforeBuild": { "type": "boolean" }, "androidTargetPlatform": { "type": "string" } }
-    }
-  },
-  {
-    name: "flutter_manager_devtools",
-    description: "Open Flutter DevTools for the current running project.",
-    inputSchema: {
-      type: "object",
-      properties: { projectPath: projectPathProperty }
-    }
-  }
-];
-var toolMap = {
-  ...Object.fromEntries(extendedTools.map((t) => [t.name, t.name.replace("flutter_manager_", "")])),
-  flutter_manager_list_projects: "list_projects",
-  flutter_manager_get_current_project: "get_current_project",
-  flutter_manager_select_project: "select_project",
-  flutter_manager_list_devices: "list_devices",
-  flutter_manager_run: "run",
-  flutter_manager_rerun: "rerun",
-  flutter_manager_hot_reload: "hot_reload",
-  flutter_manager_hot_restart: "hot_restart",
-  flutter_manager_stop: "stop",
-  flutter_manager_read_console: "read_console",
-  flutter_manager_list_running_projects: "list_running_projects",
-  flutter_manager_get_runtime_status: "get_runtime_status",
-  flutter_manager_wait_for_runtime_change: "wait_for_runtime_change",
-  flutter_manager_pub_get: "pub_get",
-  flutter_manager_clean: "clean",
-  flutter_manager_build: "build",
-  flutter_manager_devtools: "devtools"
-};
+var validator = new AjvJsonSchemaValidator();
+var handlers = new Map(tools.map((tool2) => [tool2.name, {
+  route: tool2.name.slice("flutter_manager_".length),
+  readOnly: tool2.annotations?.readOnlyHint === true,
+  validate: validator.getValidator(tool2.inputSchema)
+}]));
 var server = new Server(
-  {
-    name: "flutter-manager-mcp",
-    version: "0.1.0"
-  },
-  {
-    capabilities: {
-      tools: {}
-    }
-  }
+  { name: "flutter-manager-mcp", version: "0.1.0" },
+  { capabilities: { tools: {} } }
 );
-server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }));
-server.setRequestHandler(CallToolRequestSchema, async (request) => {
-  const tool = toolMap[request.params.name];
-  if (!tool) {
-    throw new Error(`Unknown tool: ${request.params.name}`);
-  }
-  const result = await callFlutterManager(tool, request.params.arguments ?? {});
-  return {
-    content: [
-      {
-        type: "text",
-        text: JSON.stringify(result, null, 2)
-      }
-    ]
-  };
-});
-async function callFlutterManager(tool, payload) {
-  const response = await fetch(`${baseUrl}/tools/${tool}`, {
+async function callApp(route, args) {
+  const response = await fetch(`${baseUrl}/tools/${route}`, {
     method: "POST",
+    redirect: "error",
     headers: {
       "content-type": "application/json",
       ...token ? { authorization: `Bearer ${token}` } : {}
     },
-    body: JSON.stringify(payload ?? {})
+    body: JSON.stringify(args)
   });
-  const text = await response.text();
-  let data;
-  try {
-    data = text ? JSON.parse(text) : {};
-  } catch {
-    data = { ok: false, error: text };
-  }
-  if (!response.ok) {
-    throw new Error(
-      typeof data === "object" && data !== null && "error" in data ? String(data.error) : `Flutter Manager HTTP ${response.status}`
-    );
+  const data = await response.json();
+  if (!response.ok || data?.ok !== true) {
+    throw new Error(String(data?.error ?? `Flutter Manager HTTP ${response.status}`));
   }
   return data;
 }
-var transport = new StdioServerTransport();
-await server.connect(transport);
+server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }));
+server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  const handler = handlers.get(request.params.name);
+  if (!handler) throw new Error(`Unknown tool: ${request.params.name}`);
+  const args = request.params.arguments ?? {};
+  const check = handler.validate(args);
+  if (!check.valid) throw new Error(`Invalid tool arguments: ${check.errorMessage}`);
+  if (!handler.readOnly) {
+    const caps = await callApp("get_capabilities", {});
+    if (caps.apiVersion !== 3 || !Array.isArray(caps.commands) || !caps.commands.includes(handler.route)) {
+      throw new Error("Flutter Manager API v3 required for this operation. Update the App and reconnect.");
+    }
+  }
+  const data = await callApp(handler.route, args);
+  return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
+});
+await server.connect(new StdioServerTransport());
