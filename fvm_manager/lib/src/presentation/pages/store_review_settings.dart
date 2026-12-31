@@ -1,9 +1,106 @@
 part of '../home_page.dart';
 
 final _storeCredentialProfile =
-    FutureProvider.family<Map<ReviewStore, List<String>>, String>(
+    FutureProvider.family<StoreCredentialProfile, String>(
       (ref, scope) => ref.watch(storeReviewCredentialsProvider).load(scope),
+      // A denied Keychain prompt must stay dismissed until the user retries.
+      retry: Platform.isMacOS ? (_, _) => null : null,
     );
+
+final _storeAuthorization =
+    NotifierProvider<_StoreAuthorization, (String, ReviewStore?)?>(
+      _StoreAuthorization.new,
+    );
+
+class _StoreAuthorization extends Notifier<(String, ReviewStore?)?> {
+  @override
+  (String, ReviewStore?)? build() => null;
+
+  Future<void> request(String scope, ReviewStore? store) async {
+    if (state != null) return;
+    state = (scope, store);
+    try {
+      await ref
+          .read(storeReviewCredentialsProvider)
+          .authorize(scope, store: store);
+      if (ref.mounted) ref.invalidate(_storeCredentialProfile(scope));
+    } finally {
+      if (ref.mounted) state = null;
+    }
+  }
+}
+
+class _AuthorizeStoreButton extends ConsumerWidget {
+  const _AuthorizeStoreButton({
+    required this.scope,
+    this.store,
+    this.enabled = true,
+  });
+
+  final String scope;
+  final ReviewStore? store;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final current = ref.watch(_storeAuthorization);
+    return OutlinedButton.icon(
+      key: ValueKey('authorize-store-${store?.name ?? 'profile'}'),
+      icon: const Icon(Icons.lock_open_outlined, size: 18),
+      label: Text(
+        current == (scope, store)
+            ? '等待授权…'
+            : store == null
+            ? '授权读取凭证'
+            : '授权',
+      ),
+      onPressed: !enabled || current != null
+          ? null
+          : () async {
+              try {
+                await ref
+                    .read(_storeAuthorization.notifier)
+                    .request(scope, store);
+              } catch (error) {
+                if (!context.mounted) return;
+                final message = error is StoreAuthorizationRequired
+                    ? '未获得钥匙串授权，需要时可再次点击授权。'
+                    : '无法读取或合并凭证，请检查钥匙串后重试。';
+                ScaffoldMessenger.of(
+                  context,
+                ).showSnackBar(SnackBar(content: Text(message)));
+              }
+            },
+    );
+  }
+}
+
+class _StoreAuthorizationNotice extends StatelessWidget {
+  const _StoreAuthorizationNotice({
+    required this.profile,
+    required this.scope,
+    required this.enabled,
+  });
+  final StoreCredentialProfile profile;
+  final String scope;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) => Wrap(
+    spacing: AppSpacing.sm,
+    runSpacing: AppSpacing.xs,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    children: [
+      Text(
+        profile.locked
+            ? '钥匙串需要授权，已暂停查询。如果信任此应用，可在系统弹窗中选择「始终允许」。'
+            : '还有 ${profile.pending.length} 个商店的旧凭证待授权。按需点击对应商店的「授权」，全部完成后自动合并。',
+        style: Theme.of(context).textTheme.bodySmall,
+      ),
+      if (profile.locked) _AuthorizeStoreButton(scope: scope, enabled: enabled),
+    ],
+  );
+}
 
 String _credentialScopeName(List<FlutterProject> projects, String scope) =>
     scope == defaultStoreCredentialScope
@@ -24,7 +121,7 @@ Future<bool> _editStoreCredentials(
   try {
     final vault = ref.read(storeReviewCredentialsProvider);
     final profile = await ref.read(_storeCredentialProfile(scope).future);
-    if (!context.mounted) return false;
+    if (!context.mounted || profile.needsAuthorization(store)) return false;
     final values = await showDialog<List<String>>(
       context: context,
       builder: (context) => _StoreCredentialDialog(
@@ -114,6 +211,7 @@ class _StoreReviewSettingsState extends ConsumerState<_StoreReviewSettings> {
         ? _scope
         : defaultStoreCredentialScope;
     final profile = ref.watch(_storeCredentialProfile(scope));
+    final available = profile.asData?.value;
     return WorkbenchPanel(
       title: '发布提审凭证',
       icon: Icons.rocket_launch_outlined,
@@ -142,37 +240,57 @@ class _StoreReviewSettingsState extends ConsumerState<_StoreReviewSettings> {
               icon: const Icon(Icons.refresh),
               label: const Text('凭证读取失败，重试'),
             )
-          else
-            for (final store in ReviewStore.values)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(store.label),
-                subtitle: Text(
-                  profile.requireValue.containsKey(store) ? '已配置' : '未配置',
-                ),
-                trailing: TextButton(
-                  onPressed: _editing
-                      ? null
-                      : () async {
-                          setState(() => _editing = true);
-                          try {
-                            await _editStoreCredentials(
-                              context,
-                              ref,
-                              store: store,
-                              scope: scope,
-                              scopeName: _credentialScopeName(
-                                widget.projects,
-                                scope,
-                              ),
-                            );
-                          } finally {
-                            if (mounted) setState(() => _editing = false);
-                          }
-                        },
-                  child: const Text('配置凭证'),
-                ),
+          else if (available != null) ...[
+            if (available.locked || available.pending.isNotEmpty)
+              _StoreAuthorizationNotice(
+                profile: available,
+                scope: scope,
+                enabled: !_editing,
               ),
+            if (!available.locked)
+              for (final store in ReviewStore.values)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(store.label),
+                  subtitle: Text(
+                    available.pending.contains(store)
+                        ? '待授权'
+                        : available.containsKey(store)
+                        ? '已配置'
+                        : '未配置',
+                  ),
+                  trailing: available.pending.contains(store)
+                      ? _AuthorizeStoreButton(
+                          scope: scope,
+                          store: store,
+                          enabled: !_editing,
+                        )
+                      : TextButton(
+                          onPressed: _editing
+                              ? null
+                              : () async {
+                                  setState(() => _editing = true);
+                                  try {
+                                    await _editStoreCredentials(
+                                      context,
+                                      ref,
+                                      store: store,
+                                      scope: scope,
+                                      scopeName: _credentialScopeName(
+                                        widget.projects,
+                                        scope,
+                                      ),
+                                    );
+                                  } finally {
+                                    if (mounted) {
+                                      setState(() => _editing = false);
+                                    }
+                                  }
+                                },
+                          child: const Text('配置凭证'),
+                        ),
+                ),
+          ],
         ],
       ),
     );

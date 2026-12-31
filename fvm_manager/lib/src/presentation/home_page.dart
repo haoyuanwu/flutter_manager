@@ -42,6 +42,7 @@ import 'theme/theme_controller.dart';
 part 'pages/environment_guide_page.dart';
 part 'pages/environment_diagnostics_page.dart';
 part 'pages/distribution_page.dart';
+part 'pages/distribution_upload_page.dart';
 part 'pages/store_review_page.dart';
 part 'pages/store_review_settings.dart';
 part 'pages/overview_page.dart';
@@ -68,6 +69,7 @@ class HomePage extends ConsumerStatefulWidget {
 class _HomePageState extends ConsumerState<HomePage> {
   int _page = 0;
   bool _openedStoreReview = false;
+  bool _openedDistributionUpload = false;
   bool _highlightSigningSettings = false;
   String? _initialSigningApk;
 
@@ -130,6 +132,7 @@ class _HomePageState extends ConsumerState<HomePage> {
   Widget build(BuildContext context) {
     final state = ref.watch(fvmControllerProvider);
     if (_page == 13) _openedStoreReview = true;
+    if (_page == 14) _openedDistributionUpload = true;
     ref.listen<String?>(
       fvmControllerProvider.select((value) => value.updateNotice),
       (previous, next) {
@@ -251,7 +254,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                               child: Stack(
                                 fit: StackFit.expand,
                                 children: [
-                                  if (_page != 13)
+                                  if (_page != 13 && _page != 14)
                                     switch (_page) {
                                       0 => _Overview(
                                         state: state,
@@ -293,6 +296,15 @@ class _HomePageState extends ConsumerState<HomePage> {
                                       12 => const _SupportPage(),
                                       _ => const _ApkInstallPage(),
                                     },
+                                  if (_openedDistributionUpload)
+                                    Visibility(
+                                      key: const ValueKey(
+                                        'distribution-upload',
+                                      ),
+                                      visible: _page == 14,
+                                      maintainState: true,
+                                      child: const _DistributionUploadPage(),
+                                    ),
                                   if (_openedStoreReview)
                                     Offstage(
                                       key: const ValueKey('store-review'),

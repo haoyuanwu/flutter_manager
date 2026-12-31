@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -867,161 +868,361 @@ void main() {
     },
   );
 
-  for (final staleApproval in [false, true]) {
-    test(
-      'Honor verifies the bound APK with stale approval = $staleApproval',
-      () async {
-        final http = Dio();
-        addTearDown(() => http.close(force: true));
-        final endpointHistory = <String>[];
-        var linked = false;
-        var readsAfterBinding = 0;
-        var boundHash = '0' * 64;
-        const appId = '10002';
-        http.interceptors.add(
-          InterceptorsWrapper(
-            onRequest: (request, handler) {
-              final endpoint = request.uri.pathSegments.last;
-              endpointHistory.add(endpoint);
-              if (endpoint == 'token') {
-                expect(request.uri.host, 'iam.developer.honor.com');
-              }
-              if (endpoint == 'update-file-info') {
-                expect(request.queryParameters['appId'], appId);
-                expect(request.data, {
-                  'bindingFileList': [
-                    {'objectId': 123, 'languageId': 'zh-CN'},
+  group('Honor', () {
+    final oldHash = '0' * 64;
+    late Dio http;
+    late StoreReviewService honor;
+    late StoreReviewUpload staged;
+    late List<String> endpointHistory;
+    late List<String> progress;
+    late int readsAfterBinding;
+    late int Function() audit;
+    late int Function() currentCode;
+    late List<String?> Function() hashes;
+
+    setUp(() async {
+      http = Dio();
+      addTearDown(() => http.close(force: true));
+      endpointHistory = [];
+      progress = [];
+      var linked = false;
+      readsAfterBinding = 0;
+      audit = () => 4;
+      currentCode = () => apk.versionCode;
+      hashes = () => [apk.fingerprint];
+      const appId = '10002';
+      http.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (request, handler) {
+            final endpoint = request.uri.pathSegments.last;
+            endpointHistory.add(endpoint);
+            if (endpoint == 'token') {
+              expect(request.uri.host, 'iam.developer.honor.com');
+            }
+            if (endpoint == 'update-file-info') {
+              expect(request.queryParameters['appId'], appId);
+              expect(request.data, {
+                'bindingFileList': [
+                  {'objectId': 123, 'languageId': 'zh-CN'},
+                ],
+              });
+              linked = true;
+            }
+            if (endpoint == 'get-file-upload-url') {
+              expect(request.data.single['fileSha256'], apk.fingerprint);
+            }
+            if (endpoint == 'get-app-current-release' && linked) {
+              readsAfterBinding++;
+            }
+            if (endpoint == 'update-language-info') {
+              expect(
+                request.data['languageInfoList'].single['newFeature'],
+                notes,
+              );
+            }
+            final data = switch (endpoint) {
+              'token' => {'access_token': 'mock-token'},
+              'get-app-id' => {
+                'code': 0,
+                'data': [
+                  {'packageName': apk.packageName, 'appId': appId},
+                ],
+              },
+              'get-app-current-release' => {
+                'code': 0,
+                'data': {
+                  'auditResult': linked ? audit() : 1,
+                  'versionName': apk.versionName,
+                  'versionCode': linked ? currentCode() : 11,
+                },
+              },
+              'get-app-detail' => {
+                'code': 0,
+                'data': {
+                  'releaseInfo': {'versionCode': 11},
+                  'fileInfo': [
+                    for (final hash in linked ? hashes() : [oldHash])
+                      {'fileType': 100, 'fileSha256': hash},
+                    {'fileType': 1, 'fileSha256': 'icon-hash'},
                   ],
-                });
-                linked = true;
-              }
-              if (endpoint == 'update-language-info') {
-                expect(
-                  request.data['languageInfoList'].single['newFeature'],
-                  notes,
-                );
-              }
-              final data = switch (endpoint) {
-                'token' => {'access_token': 'mock-token'},
-                'get-app-id' => {
-                  'code': 0,
-                  'data': [
-                    {'packageName': apk.packageName, 'appId': appId},
+                  'languageInfo': [
+                    {'languageId': 'zh-CN', 'appName': '测试应用'},
                   ],
                 },
-                'get-app-current-release' => {
-                  'code': 0,
-                  'data': {
-                    'auditResult': linked && !staleApproval ? 4 : 1,
-                    'versionName': apk.versionName,
-                    'versionCode':
-                        linked && ++readsAfterBinding >= 3 && !staleApproval
-                        ? apk.versionCode
-                        : 11,
+              },
+              'get-file-upload-url' => {
+                'code': 0,
+                'data': [
+                  {
+                    'uploadUrl':
+                        'https://appmarket-openapi-drcn.cloud.honor.com/upload-apk',
+                    'objectId': 123,
                   },
-                },
-                'get-app-detail' => {
-                  'code': 0,
-                  'data': {
-                    'releaseInfo': {'versionCode': 11},
-                    'fileInfo': [
-                      {'fileType': 100, 'fileSha256': boundHash},
-                      {'fileType': 1, 'fileSha256': 'icon-hash'},
-                    ],
-                    'languageInfo': [
-                      {'languageId': 'zh-CN', 'appName': '测试应用'},
-                    ],
-                  },
-                },
-                'get-file-upload-url' => {
-                  'code': 0,
-                  'data': [
-                    {
-                      'uploadUrl':
-                          'https://appmarket-openapi-drcn.cloud.honor.com/upload-apk',
-                      'objectId': 123,
-                    },
-                  ],
-                },
-                'upload-apk' ||
-                'update-file-info' ||
-                'update-language-info' ||
-                'submit-audit' => {'code': 0},
-                _ => throw StateError('Unexpected Honor endpoint: $endpoint'),
-              };
-              handler.resolve(Response(requestOptions: request, data: data));
-            },
+                ],
+              },
+              'upload-apk' ||
+              'update-file-info' ||
+              'update-language-info' ||
+              'submit-audit' => {'code': 0},
+              _ => throw StateError('Unexpected Honor endpoint: $endpoint'),
+            };
+            handler.resolve(Response(requestOptions: request, data: data));
+          },
+        ),
+      );
+
+      honor = StoreReviewService(http: http, recordsDirectory: temp);
+      staged = await honor.upload(
+        store: ReviewStore.honor,
+        credentials: creds,
+        apk: apk,
+        releaseScope: scope,
+      );
+      expect(endpointHistory, [
+        'token',
+        'get-app-id',
+        'get-app-current-release',
+        'get-app-detail',
+        'get-file-upload-url',
+        'upload-apk',
+        'update-file-info',
+      ]);
+      expect(await honor.recordFor(scope, apk.versionName), isNull);
+    });
+
+    // Advance only the draft verification backoff. File I/O and the Dio
+    // interceptors still run asynchronously and exercise the real service.
+    Future<void> send(StoreReviewService client, StoreReviewUpload upload) =>
+        runZoned(
+          () => client.submit(
+            upload: upload,
+            notes: notes,
+            onProgress: progress.add,
+          ),
+          zoneSpecification: ZoneSpecification(
+            createTimer: (self, parent, zone, duration, callback) =>
+                parent.createTimer(
+                  zone,
+                  const {1, 2, 4, 8}.contains(duration.inSeconds)
+                      ? Duration.zero
+                      : duration,
+                  callback,
+                ),
           ),
         );
 
-        final honor = StoreReviewService(http: http, recordsDirectory: temp);
-        final staged = await honor.upload(
-          store: ReviewStore.honor,
-          credentials: creds,
-          apk: apk,
-          releaseScope: scope,
-        );
-        expect(endpointHistory, [
-          'token',
-          'get-app-id',
-          'get-app-current-release',
-          'get-app-detail',
-          'get-file-upload-url',
-          'upload-apk',
-          'update-file-info',
-        ]);
-        expect(await honor.recordFor(scope, apk.versionName), isNull);
+    Future<void> expectBlocked(Matcher error) async {
+      await expectLater(send(honor, staged), throwsA(error));
+      expect(progress, ['正在核对荣耀草稿…']);
+      expect(endpointHistory, isNot(contains('update-language-info')));
+      expect(endpointHistory, isNot(contains('submit-audit')));
+      expect(await honor.recordFor(scope, apk.versionName), isNull);
+      expect(endpointHistory.where((e) => e == 'upload-apk'), hasLength(1));
+      expect(
+        endpointHistory.where((e) => e == 'update-file-info'),
+        hasLength(1),
+      );
+    }
 
-        await expectLater(
-          honor.submit(upload: staged, notes: notes, onProgress: (_) {}),
-          throwsA(
+    for (final staleApproval in [false, true]) {
+      test(
+        'checks restored uploads with stale approval = $staleApproval',
+        () async {
+          audit = () => staleApproval ? 1 : 4;
+          currentCode = () =>
+              readsAfterBinding >= 3 && !staleApproval ? apk.versionCode : 11;
+          hashes = () => [staleApproval ? oldHash : 'f' * 64];
+          await expectBlocked(
+            isA<HonorDraftUnconfirmed>()
+                .having((e) => e.conflict, 'conflict', !staleApproval)
+                .having(
+                  (e) => e.message,
+                  'message',
+                  staleApproval
+                      ? allOf(
+                          contains('11'),
+                          contains('12'),
+                          isNot(contains('不一致')),
+                        )
+                      : allOf(contains('SHA-256'), contains('不一致')),
+                ),
+          );
+          expect(readsAfterBinding, greaterThanOrEqualTo(4));
+          hashes = () => [apk.fingerprint.toUpperCase()];
+          final reopened = StoreReviewService(
+            http: http,
+            recordsDirectory: temp,
+          );
+          final remote = await reopened.remotePackages(
+            ReviewStore.honor,
+            creds,
+            apk.packageName,
+          );
+          if (staleApproval) {
+            expect(remote, isEmpty);
+          } else {
+            expect(remote.single.fingerprint, apk.fingerprint);
+          }
+          final entries = await reopened.uploadHistory(
+            ReviewStore.honor,
+            creds,
+          );
+          final restored = reopened.restoreUpload(
+            ReviewStore.honor,
+            creds,
+            apk,
+            scope,
+            entries.single,
+          );
+          await send(reopened, restored!);
+          expect(endpointHistory.last, 'submit-audit');
+          expect(
+            endpointHistory.where((name) => name == 'upload-apk'),
+            hasLength(1),
+          );
+          expect(
+            endpointHistory.where((name) => name == 'update-file-info'),
+            hasLength(1),
+          );
+        },
+      );
+    }
+
+    test('rechecks a stale hash after the draft version has changed', () async {
+      hashes = () => readsAfterBinding == 1 ? [oldHash] : [apk.fingerprint];
+      await send(honor, staged);
+      expect(readsAfterBinding, 2);
+      expect(progress, ['正在核对荣耀草稿…', '提交审核…']);
+      expect(endpointHistory.skip(7), [
+        'token',
+        'get-app-current-release',
+        'get-app-detail',
+        'get-app-current-release',
+        'get-app-detail',
+        'update-language-info',
+        'submit-audit',
+      ]);
+    });
+
+    test(
+      'keeps the pre-upload file pending if the detail never catches up',
+      () async {
+        hashes = () => [oldHash.toUpperCase()];
+        await expectBlocked(
+          isA<HonorDraftUnconfirmed>()
+              .having((e) => e.conflict, 'conflict', isFalse)
+              .having((e) => e.message, 'message', contains('上传前')),
+        );
+        expect(readsAfterBinding, 5);
+      },
+    );
+
+    test(
+      'does not trust an old approval unless it identifies the live version',
+      () async {
+        audit = () => 1;
+        currentCode = () => 10;
+        await expectBlocked(isA<HonorDraftUnconfirmed>());
+        expect(readsAfterBinding, 5);
+      },
+    );
+
+    test(
+      'does not submit a different draft version even with a matching hash',
+      () async {
+        currentCode = () => apk.versionCode + 1;
+        await expectBlocked(isA<HonorDraftUnconfirmed>());
+        expect(
+          endpointHistory.where((e) => e == 'get-app-detail'),
+          hasLength(1),
+        );
+      },
+    );
+
+    test(
+      'accepts a matching rejected draft with consistent language entries',
+      () async {
+        audit = () => 2;
+        hashes = () => [apk.fingerprint, ' ${apk.fingerprint.toUpperCase()} '];
+        await send(honor, staged);
+        expect(readsAfterBinding, 1);
+        expect(endpointHistory.last, 'submit-audit');
+      },
+    );
+
+    test('waits for a hash even with a local path and matching code', () async {
+      hashes = () => readsAfterBinding == 1 ? [null] : [apk.fingerprint];
+      await send(honor, staged);
+      expect(readsAfterBinding, 2);
+      expect(endpointHistory.last, 'submit-audit');
+    });
+
+    for (final scenario in [
+      'absent',
+      'missing',
+      'invalid',
+      'mixed',
+      'incomplete',
+    ]) {
+      test(
+        'blocks $scenario hashes in both draft selection and submission',
+        () async {
+          hashes = () => switch (scenario) {
+            'absent' => [],
+            'missing' => [null],
+            'invalid' => ['invalid'],
+            'incomplete' => [apk.fingerprint, null],
+            _ => [apk.fingerprint, oldHash],
+          };
+          expect(
+            await honor.remotePackages(
+              ReviewStore.honor,
+              creds,
+              apk.packageName,
+            ),
+            isEmpty,
+          );
+          await expectBlocked(
             isA<StoreReviewException>().having(
               (e) => e.message,
               'message',
               contains('SHA-256'),
             ),
+          );
+        },
+      );
+    }
+
+    test(
+      'does not resubmit the target after approval on the website',
+      () async {
+        audit = () => 1;
+        await expectBlocked(
+          isA<HonorDraftUnconfirmed>().having(
+            (e) => e.status.reviewState,
+            'status',
+            StoreReviewState.approved,
           ),
         );
-        expect(readsAfterBinding, staleApproval ? 4 : 3);
-        expect(endpointHistory, isNot(contains('update-language-info')));
-        expect(endpointHistory, isNot(contains('submit-audit')));
-        boundHash = apk.fingerprint.toUpperCase();
-        final reopened = StoreReviewService(http: http, recordsDirectory: temp);
-        final remote = await reopened.remotePackages(
-          ReviewStore.honor,
-          creds,
-          apk.packageName,
-        );
-        if (staleApproval) {
-          expect(remote, isEmpty);
-        } else {
-          expect(remote.single.fingerprint, apk.fingerprint);
-        }
-        final entries = await reopened.uploadHistory(ReviewStore.honor, creds);
-        final restored = reopened.restoreUpload(
-          ReviewStore.honor,
-          creds,
-          apk,
-          scope,
-          entries.single,
-        );
-        await reopened.submit(
-          upload: restored!,
-          notes: notes,
-          onProgress: (_) {},
-        );
-        expect(endpointHistory.last, 'submit-audit');
-        expect(
-          endpointHistory.where((name) => name == 'upload-apk'),
-          hasLength(1),
-        );
-        expect(
-          endpointHistory.where((name) => name == 'update-file-info'),
-          hasLength(1),
-        );
+        expect(readsAfterBinding, 1);
+        expect(endpointHistory.last, 'get-app-current-release');
       },
     );
-  }
+
+    test('stops if the website submits during verification', () async {
+      audit = () => readsAfterBinding == 1 ? 4 : 0;
+      hashes = () => [oldHash];
+      await expectBlocked(
+        isA<StoreReviewInProgress>().having(
+          (e) => (e.status.reviewing, e.status.code),
+          'review status',
+          (true, apk.versionCode),
+        ),
+      );
+      expect(readsAfterBinding, 2);
+      expect(endpointHistory.last, 'get-app-current-release');
+    });
+  });
 
   test(
     'Huawei stops upload when package lookup returns no unique App ID',

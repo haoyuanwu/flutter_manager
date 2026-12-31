@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart' show CancelToken, Dio, InterceptorsWrapper;
 import 'package:flutter_manager/src/data/distribution_service.dart';
 import 'package:flutter_manager/src/data/build_directory_watcher.dart';
@@ -31,6 +32,8 @@ import 'package:flutter_manager/src/domain/models.dart';
 import 'package:flutter_manager/src/domain/project_models.dart';
 import 'package:flutter_manager/src/presentation/providers.dart';
 import 'package:flutter_manager/src/presentation/pages/console_window_page.dart';
+
+import 'fake_store_keychain.dart';
 
 final _searchLog = List.generate(140, (index) {
   final content = 'x' * (index % 7 == 0 ? 100 : 8);
@@ -629,6 +632,7 @@ class _ReviewRecords extends StoreReviewService {
   }) async => [];
 
   var reviewState = StoreReviewState.reviewing;
+  StoreVersionStatus? reviewResult;
   final queries = <(ReviewStore, String, StoreVersionKind, int?)>[];
 
   @override
@@ -642,7 +646,8 @@ class _ReviewRecords extends StoreReviewService {
     queries.add((store, packageName, kind, versionCode));
     return kind == StoreVersionKind.online
         ? StoreVersionStatus('已上架', name: '1.0.3', code: 103)
-        : StoreVersionStatus.review(reviewState, name: '1.0.4', code: 104);
+        : reviewResult ??
+              StoreVersionStatus.review(reviewState, name: '1.0.4', code: 104);
   }
 
   @override
@@ -702,6 +707,7 @@ class _BatchReviewRecords extends _ReviewRecords {
   ];
 
   Completer<void>? uploadGate;
+  StoreReviewException? submissionError;
   final uploaded = <ReviewStore>[];
   final submitted = <(ReviewStore, String)>[];
   final submissionSettings = <ReviewStore, List<String>?>{};
@@ -725,6 +731,7 @@ class _BatchReviewRecords extends _ReviewRecords {
     required String notes,
     required void Function(String) onProgress,
   }) async {
+    if (submissionError case final error?) throw error;
     submitted.add((upload.store, notes));
     submissionSettings[upload.store] =
         (upload as _StagedReviewUpload).submissionSettings;
@@ -771,10 +778,14 @@ class _BatchReviewArtifacts extends DistributionService {
 
 class _ReviewCredentials extends StoreReviewCredentials {
   final scopes = <String, Map<ReviewStore, List<String>>>{};
+  final reads = <String>[];
+  String? deniedScope;
   @override
-  Future<Map<ReviewStore, List<String>>> load(String scope) async => {
-    ...?scopes[scope],
-  };
+  Future<StoreCredentialProfile> load(String scope) async {
+    reads.add(scope);
+    if (scope == deniedScope) throw const StoreReviewException('已取消钥匙串授权');
+    return StoreCredentialProfile(scopes[scope] ?? const {});
+  }
 
   @override
   Future<void> save(
@@ -815,6 +826,242 @@ class _ReviewProjectApk extends ApkSigningService {
 }
 
 void main() {
+  final projectKey = sha256.convert(utf8.encode('/tmp/demo')).toString();
+  final mergedKey = '$projectKey.profile-v2';
+  Future<_ReviewRecords> openLockedReview(
+    WidgetTester tester,
+    FakeStoreKeychain keychain,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1400, 1000);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final review = _ReviewRecords();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          fvmControllerProvider.overrideWith(_TestController.new),
+          storeReviewCredentialsProvider.overrideWithValue(
+            StoreReviewCredentials(keychain: keychain),
+          ),
+          storeReviewServiceProvider.overrideWithValue(review),
+          localProjectServiceProvider.overrideWithValue(_ReviewProjectInfo()),
+          packageInfoProvider.overrideWith(
+            (ref) async => PackageInfo(
+              appName: 'Flutter Manager',
+              packageName: 'example.manager',
+              version: '1.0.0',
+              buildNumber: '1',
+            ),
+          ),
+          distributionServiceProvider.overrideWithValue(
+            _ReviewProjectArtifacts(),
+          ),
+          apkSigningServiceProvider.overrideWithValue(_ReviewProjectApk()),
+        ],
+        child: const FvmManagerApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(keychain.reads, isEmpty);
+    await tester.tap(find.text('发布提审'));
+    await tester.pumpAndSettle();
+    expect(find.text('app-huawei-release.apk'), findsOneWidget);
+    expect(keychain.prompts, isEmpty);
+    return review;
+  }
+
+  testWidgets('one project grant, no prompt on start, denial or navigation', (
+    tester,
+  ) async {
+    final keychain = FakeStoreKeychain();
+    keychain.items[mergedKey] = utf8.encode('{"huawei":["id","secret"]}');
+    keychain.locked.add(mergedKey);
+    final review = await openLockedReview(tester, keychain);
+    final grant = find.byKey(const ValueKey('authorize-store-profile'));
+    expect(grant, findsOneWidget);
+    expect(find.text('待授权'), findsNWidgets(ReviewStore.values.length));
+    expect(find.text('未配置'), findsNothing);
+    expect(find.text('授权'), findsNothing);
+    expect(keychain.reads, [mergedKey]);
+    expect(review.queries, isEmpty);
+    expect(
+      tester
+          .widget<OutlinedButton>(find.widgetWithText(OutlinedButton, '批量上传'))
+          .onPressed,
+      isNull,
+    );
+    expect(
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, '批量提审'))
+          .onPressed,
+      isNull,
+    );
+
+    keychain.cancel = true;
+    await tester.ensureVisible(grant);
+    await tester.tap(grant);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('未获得钥匙串授权'), findsOneWidget);
+    await tester.pump(const Duration(minutes: 1));
+    await tester.tap(find.text('概览').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('发布提审').first);
+    await tester.pumpAndSettle();
+    expect(grant, findsOneWidget);
+    expect(keychain.prompts, [mergedKey]);
+    expect(keychain.reads, [mergedKey, mergedKey]);
+    expect(review.queries, isEmpty);
+
+    keychain.cancel = false;
+    await tester.ensureVisible(grant);
+    await tester.tap(grant);
+    await tester.pumpAndSettle();
+    expect(grant, findsNothing);
+    expect(keychain.prompts, [mergedKey, mergedKey]);
+    expect(keychain.reads, [mergedKey, mergedKey, mergedKey]);
+    expect(review.queries, [
+      (ReviewStore.huawei, 'com.example.app', StoreVersionKind.online, null),
+    ]);
+    expect(keychain.writes, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'legacy grants in review and settings share progress and never cascade',
+    (tester) async {
+      final keychain = FakeStoreKeychain();
+      final huawei = '$projectKey.huawei';
+      final honor = '$projectKey.honor';
+      for (final key in [huawei, honor]) {
+        keychain.items[key] = utf8.encode('["id","secret"]');
+        keychain.locked.add(key);
+      }
+      final review = await openLockedReview(tester, keychain);
+      final first = find.byKey(const ValueKey('authorize-store-huawei'));
+      final second = find.byKey(const ValueKey('authorize-store-honor'));
+      expect(find.textContaining('2 个商店'), findsOneWidget);
+      expect(find.text('授权'), findsNWidgets(2));
+      expect(review.queries, isEmpty);
+      keychain.grant = Completer();
+      await tester.ensureVisible(first);
+      await tester.tap(first);
+      await tester.pump();
+      expect(find.text('等待授权…'), findsOneWidget);
+      expect(tester.widget<OutlinedButton>(second).onPressed, isNull);
+      expect(keychain.prompts, [huawei]);
+      keychain.grant!.complete();
+      await tester.pumpAndSettle();
+      expect(first, findsNothing);
+      expect(second, findsOneWidget);
+      expect(keychain.writes, isEmpty);
+      expect(keychain.prompts, [huawei]);
+      expect(review.queries, [
+        (ReviewStore.huawei, 'com.example.app', StoreVersionKind.online, null),
+      ]);
+
+      await tester.tap(find.text('设置').first);
+      await tester.pumpAndSettle();
+      final picker = find.widgetWithText(
+        DropdownButtonFormField<String>,
+        '凭证配置',
+      );
+      await tester.ensureVisible(picker);
+      await tester.tap(picker);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('demo').last);
+      await tester.pumpAndSettle();
+      expect(first, findsNothing);
+      expect(second, findsOneWidget);
+      expect(find.text('已配置'), findsOneWidget);
+      expect(keychain.reads.where((key) => key == mergedKey), hasLength(1));
+      expect(keychain.prompts, [huawei]);
+      await tester.ensureVisible(second);
+      await tester.tap(second);
+      await tester.pumpAndSettle();
+      expect(keychain.prompts, [huawei, honor]);
+      expect(keychain.writes, [mergedKey]);
+      expect(keychain.interactiveWrites, isEmpty);
+      expect(keychain.removals, isEmpty);
+      expect(find.text('已配置'), findsNWidgets(2));
+      expect(review.queries, hasLength(1));
+      await tester.tap(find.text('发布提审').first);
+      await tester.pumpAndSettle();
+      expect(find.text('待授权'), findsNothing);
+      expect(keychain.prompts, [huawei, honor]);
+      expect(review.queries.last.$1, ReviewStore.honor);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'cancelled Keychain access stays on the selected project until manual retry',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1400, 1000);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      const project = '/tmp/demo';
+      final credentials = _ReviewCredentials()..deniedScope = project;
+      credentials.scopes[project] = {
+        ReviewStore.huawei: ['id', 'secret'],
+      };
+      credentials.scopes[defaultStoreCredentialScope] = {
+        ReviewStore.honor: ['other-id', 'other-secret'],
+      };
+      final review = _ReviewRecords();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            fvmControllerProvider.overrideWith(_TestController.new),
+            storeReviewCredentialsProvider.overrideWithValue(credentials),
+            storeReviewServiceProvider.overrideWithValue(review),
+            distributionServiceProvider.overrideWithValue(
+              _ReviewProjectArtifacts(),
+            ),
+            apkSigningServiceProvider.overrideWithValue(_ReviewProjectApk()),
+          ],
+          child: const FvmManagerApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(credentials.reads, isEmpty);
+      await tester.tap(find.text('发布提审'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 60));
+      final retry = find.text('凭证读取失败，重试');
+      expect(retry, findsOneWidget);
+      expect(find.text('app-huawei-release.apk'), findsOneWidget);
+      expect(credentials.reads, [project]);
+      expect(review.queries, isEmpty);
+
+      await tester.tap(find.text('概览').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('发布提审'));
+      await tester.pumpAndSettle();
+      expect(credentials.reads, [project]);
+      expect(retry, findsOneWidget);
+
+      credentials.deniedScope = null;
+      await tester.ensureVisible(retry);
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+      expect(retry, findsNothing);
+      expect(credentials.reads, [project, project]);
+      expect(review.queries, [
+        (ReviewStore.huawei, 'com.example.app', StoreVersionKind.online, null),
+      ]);
+      final refresh = find.byTooltip('刷新全部平台状态');
+      await tester.ensureVisible(refresh);
+      await tester.tap(refresh);
+      await tester.pumpAndSettle();
+      expect(review.queries, hasLength(3));
+      expect(credentials.reads, [project, project]);
+      expect(tester.takeException(), isNull);
+    },
+    skip: !Platform.isMacOS,
+  );
+
   testWidgets(
     'vivo and Xiaomi keep staged APKs when submission materials change',
     (tester) async {
@@ -932,6 +1179,97 @@ void main() {
         (ReviewStore.xiaomi, '更新'),
       ]);
       expect(review.submissionSettings, profile);
+    },
+  );
+
+  testWidgets(
+    'Honor keeps the upload and clears a draft warning after website review',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1400, 1000);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final root = Directory.systemTemp.createTempSync('review-honor-');
+      addTearDown(() => root.deleteSync(recursive: true));
+      const name = 'app-honor-release.apk';
+      File('${root.path}/$name').writeAsStringSync('mock apk');
+      final credentials = _ReviewCredentials();
+      credentials.scopes['/tmp/demo'] = {
+        ReviewStore.honor: ['honor-id', 'secret'],
+      };
+      const warning = '荣耀暂未确认 APK 21，请稍后重试提交审核。';
+      final review = _BatchReviewRecords()
+        ..submissionError = HonorDraftUnconfirmed(
+          StoreVersionStatus.review(StoreReviewState.draft, code: 21),
+          warning,
+        );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            fvmControllerProvider.overrideWith(_TestController.new),
+            storeReviewCredentialsProvider.overrideWithValue(credentials),
+            storeReviewServiceProvider.overrideWithValue(review),
+            distributionServiceProvider.overrideWithValue(
+              _BatchReviewArtifacts(root, names: [name]),
+            ),
+            apkSigningServiceProvider.overrideWithValue(_ReviewProjectApk()),
+          ],
+          child: const FvmManagerApp(),
+        ),
+      );
+      Future<void> click(Finder finder) async {
+        await tester.ensureVisible(finder);
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+
+      await click(find.text('发布提审'));
+      await click(find.widgetWithText(OutlinedButton, '批量上传'));
+      await tester.tap(find.widgetWithText(FilledButton, '确认上传'));
+      for (var i = 0; i < 100 && review.uploaded.isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+        );
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await tester.pumpAndSettle();
+      expect(review.uploaded, [ReviewStore.honor]);
+      final notes = find.widgetWithText(TextFormField, '更新描述');
+      await tester.ensureVisible(notes);
+      await tester.enterText(notes, '修复启动时的显示问题');
+      await click(find.widgetWithText(FilledButton, '批量提审'));
+      await click(find.widgetWithText(FilledButton, '确认提审'));
+      expect(find.text('APK 已上传 · 未提审'), findsOneWidget);
+      expect(find.text('草稿'), findsOneWidget);
+      expect(find.text('操作失败'), findsNothing);
+      expect(find.text(warning), findsOneWidget);
+      expect(find.text('重新上传 APK'), findsOneWidget);
+
+      final refresh = find.byTooltip('刷新全部平台状态');
+      await click(refresh);
+      expect(find.text(warning), findsOneWidget); // Other version under review.
+      review.reviewResult = StoreVersionStatus.review(
+        StoreReviewState.reviewing,
+        code: 21,
+        name: '2.1.0',
+      );
+      await click(refresh);
+      expect(find.text('该版本审核中'), findsOneWidget);
+      expect(find.text(warning), findsNothing);
+      expect(find.text('APK 已上传 · 未提审'), findsNothing);
+
+      review.submissionError = HonorDraftUnconfirmed(
+        StoreVersionStatus.review(StoreReviewState.approved, code: 21),
+        '荣耀版本 21 已审核通过，无需重复提审。',
+      );
+      await click(find.widgetWithText(FilledButton, '批量提审'));
+      await click(find.widgetWithText(FilledButton, '确认提审'));
+      expect(find.text('该版本审核通过'), findsOneWidget);
+      expect(find.text('APK 已上传 · 未提审'), findsNothing);
+      expect(find.text('操作失败'), findsNothing);
+      expect(review.uploaded, [ReviewStore.honor]);
+      expect(review.submitted, isEmpty);
+      expect(tester.takeException(), isNull);
     },
   );
 
@@ -1790,7 +2128,7 @@ void main() {
           await tester.pumpAndSettle();
         }
 
-        await tap(find.text('分发上传'));
+        await tap(find.widgetWithText(Tab, '分发上传'));
         await tap(find.text('上传到蒲公英'));
         await tap(find.text('上传到 fir.im'));
         expect(requests, hasLength(2));
@@ -1844,7 +2182,10 @@ void main() {
           await tester.pumpAndSettle();
         }
 
-        await tap('分发上传');
+        final uploadTab = find.widgetWithText(Tab, '分发上传');
+        await tester.ensureVisible(uploadTab);
+        await tester.tap(uploadTab);
+        await tester.pumpAndSettle();
         await tap('上传到 fir.im');
         final oldRequest = controller.firUpload!;
         final oldReport = fir.report;

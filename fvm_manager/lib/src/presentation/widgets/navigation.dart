@@ -32,7 +32,10 @@ class _SidebarState extends State<_Sidebar> {
     final selected = widget.selected;
     if (selected <= 3) {
       _coreExpanded = true;
-    } else if (selected <= 7 || selected == 11 || selected == 13) {
+    } else if (selected <= 7 ||
+        selected == 11 ||
+        selected == 13 ||
+        selected == 14) {
       _toolsExpanded = true;
     } else {
       _systemExpanded = true;
@@ -214,6 +217,12 @@ class _SidebarState extends State<_Sidebar> {
                         shortcut: '⌘5',
                         selected: widget.selected == 4,
                         onTap: () => widget.onSelected(4),
+                      ),
+                      _NavItem(
+                        icon: Icons.cloud_upload_outlined,
+                        label: '分发上传',
+                        selected: widget.selected == 14,
+                        onTap: () => widget.onSelected(14),
                       ),
                       _NavItem(
                         icon: Icons.rocket_launch_outlined,

@@ -432,12 +432,24 @@ class _HuaweiPackageProcessing implements Exception {
   const _HuaweiPackageProcessing();
 }
 
+class HonorDraftUnconfirmed extends StoreReviewException {
+  const HonorDraftUnconfirmed(
+    this.status,
+    super.message, {
+    this.conflict = false,
+  });
+
+  final StoreVersionStatus status;
+  final bool conflict;
+}
+
 class _Honor extends _StoreChannel {
   _Honor(super.http, super.credentials, super.packageName);
 
   static const _host =
       'https://appmarket-openapi-drcn.cloud.honor.com/openapi/v1/publish';
   String? _id;
+  String? _fingerprintBeforeUpload;
   Map<String, dynamic> get _headers => {'Authorization': 'Bearer $token'};
 
   Future<Map<String, dynamic>> _api(
@@ -537,6 +549,29 @@ class _Honor extends _StoreChannel {
     return languages;
   }
 
+  // Every language must identify the same APK. A missing digest cannot
+  // establish which file is bound, even if a local upload record exists.
+  ({String? name, String fingerprint})? _boundApk(Map<String, dynamic> detail) {
+    final files = detail['fileInfo'];
+    if (files is! List) return null;
+    final apks = files.map(_map).where((file) => _int(file['fileType']) == 100);
+    final hashes = <String?>{
+      for (final file in apks)
+        if (file['fileSha256'] case final String hash)
+          hash.trim().toLowerCase()
+        else
+          null,
+    };
+    if (hashes.length != 1 ||
+        !RegExp(r'^[0-9a-f]{64}$').hasMatch(hashes.single ?? '')) {
+      return null;
+    }
+    return (
+      name: _versionName(apks.first['fileName']),
+      fingerprint: hashes.single!,
+    );
+  }
+
   @override
   Future<List<ReviewArtifact>> remotePackages() async {
     final draft = await query(StoreVersionKind.review, null);
@@ -545,80 +580,81 @@ class _Honor extends _StoreChannel {
         draft.name == null) {
       return [];
     }
-    final files = (await _detail())['fileInfo'];
-    if (files is! List) return [];
-    final apks = files.map(_map).where((file) => _int(file['fileType']) == 100);
-    final hashes = apks
-        .map((file) => file['fileSha256']?.toString().trim().toLowerCase())
-        .toSet();
-    if (hashes.length != 1 ||
-        !RegExp(r'^[0-9a-f]{64}$').hasMatch(hashes.single ?? '')) {
-      return [];
-    }
+    final bound = _boundApk(await _detail());
+    if (bound == null) return [];
     return [
       ReviewArtifact._(
         path: '',
-        name: _versionName(apks.first['fileName']) ?? '荣耀草稿 APK',
+        name: bound.name ?? '荣耀草稿 APK',
         packageName: packageName,
         versionName: draft.name!,
         versionCode: draft.code!,
-        fingerprint: hashes.single!,
+        fingerprint: bound.fingerprint,
       ),
     ];
   }
 
   Future<Map<String, dynamic>> _confirmDraft(ReviewArtifact apk) async {
-    const delays = [0, 1, 2, 4];
+    // Version and file information can become visible in either order.
+    // Only repeat the two reads, never the upload, binding or submission.
+    const delays = [0, 1, 2, 4, 8];
     for (final seconds in delays) {
       if (seconds > 0) await Future<void>.delayed(Duration(seconds: seconds));
-      final release = await _current();
-      final audit = _int(release['auditResult']);
-      final code = _int(release['versionCode']);
-      if (audit == 0) throw const StoreReviewException('荣耀已有审核中的版本');
-
-      final editing = audit == 4 && code == apk.versionCode;
+      final status = await query(StoreVersionKind.review, null);
+      if (status.reviewing) throw StoreReviewInProgress(status);
+      final code = status.code;
+      if (status.reviewState == StoreReviewState.approved &&
+          code == apk.versionCode) {
+        throw HonorDraftUnconfirmed(status, '荣耀版本 $code 已审核通过，无需重复提审。');
+      }
+      final targetDraft =
+          code == apk.versionCode &&
+          (status.reviewState == StoreReviewState.draft ||
+              status.reviewState == StoreReviewState.rejected);
       final olderApproval =
-          audit == 1 && code != null && code < apk.versionCode;
-      final rejected = audit == 2 && code == apk.versionCode;
-      if (editing || olderApproval || rejected) {
+          status.reviewState == StoreReviewState.approved &&
+          code != null &&
+          code < apk.versionCode;
+      if (targetDraft || olderApproval) {
         final detail = await _detail();
-        final files = detail['fileInfo'];
-        final hashes = <String>[
-          if (files is List)
-            for (final file in files.map(_map))
-              if (_int(file['fileType']) == 100)
-                file['fileSha256']?.toString().trim().toLowerCase() ?? '',
-        ];
-        final conflict = hashes.any(
-          (hash) => hash.isNotEmpty && hash != apk.fingerprint,
+        final bound = _boundApk(detail);
+        final online = _positiveVersionCode(
+          _map(detail['releaseInfo'])['versionCode'],
         );
-        if (editing &&
-            !conflict &&
-            (apk.path.isNotEmpty || hashes.contains(apk.fingerprint))) {
+        if (bound?.fingerprint == apk.fingerprint &&
+            (targetDraft || online == code)) {
           return detail;
         }
-        if (rejected && !conflict && hashes.contains(apk.fingerprint)) {
-          return detail;
-        }
-
-        // The latest approved release can lag behind the bound draft.
-        final online = _int(_map(detail['releaseInfo'])['versionCode']);
-        if (olderApproval &&
-            online == code &&
-            hashes.isNotEmpty &&
-            hashes.every((hash) => hash == apk.fingerprint)) {
-          return detail;
-        }
-        if (conflict && (editing || seconds == delays.last)) {
-          throw const StoreReviewException(
-            '荣耀绑定的 APK 与本地文件 SHA-256 不一致，请核对官网绑定的安装包',
+        if (seconds != delays.last) continue;
+        if (olderApproval) {
+          throw HonorDraftUnconfirmed(
+            status,
+            '荣耀仍返回已审核通过的版本 $code，暂未确认 APK ${apk.versionCode}。请稍后重试提交审核。',
           );
         }
+        if (bound == null) {
+          throw HonorDraftUnconfirmed(
+            status,
+            '荣耀未返回唯一有效的 APK SHA-256，请稍后重试提交审核或核对官网草稿。',
+          );
+        }
+        if (bound.fingerprint == _fingerprintBeforeUpload) {
+          throw HonorDraftUnconfirmed(
+            status,
+            '荣耀仍返回上传前的 APK 校验值，暂未确认版本 $code。请稍后重试提交审核或核对官网草稿。',
+          );
+        }
+        throw HonorDraftUnconfirmed(
+          status,
+          '荣耀返回的 APK 与所选文件 SHA-256 不一致，请核对官网版本 $code 的安装包。',
+          conflict: true,
+        );
       }
       if (seconds == delays.last) {
-        throw StoreReviewException(
-          '荣耀返回${_auditState(audit).label}，versionCode ${code ?? '未提供'}，'
-          '未能确认已绑定本地 APK ${apk.versionCode}，请核对官网草稿后重试',
+        throw HonorDraftUnconfirmed(
+          status,
+          '荣耀返回${status.label}，versionCode ${code ?? '未提供'}，'
+          '未能确认已绑定 APK ${apk.versionCode}，请核对官网草稿后重试。',
         );
       }
     }
@@ -629,6 +665,7 @@ class _Honor extends _StoreChannel {
   Future<_SendForReview> stage(File file, ReviewArtifact apk) async {
     final query = {'appId': await _appId()};
     final detail = await _detail();
+    _fingerprintBeforeUpload = _boundApk(detail)?.fingerprint;
     final online = _int(_map(detail['releaseInfo'])['versionCode']);
     if (online != null && apk.versionCode <= online) {
       throw StoreReviewException('APK 版本号必须大于线上版本号 $online');

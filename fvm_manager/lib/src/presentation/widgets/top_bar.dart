@@ -19,6 +19,7 @@ class _TopBar extends ConsumerWidget {
     11 => 'APK 安装',
     12 => '请我喝个茶',
     13 => '发布提审',
+    14 => '分发上传',
     _ => '日志',
   };
 

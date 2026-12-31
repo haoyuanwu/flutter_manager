@@ -16,7 +16,7 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
   String get _credentialScope => _projectPath ?? _manualCredentialScope;
   final _status = <(ReviewStore, StoreVersionKind), StoreVersionStatus>{};
   final _feedback = <ReviewStore, String>{};
-  final _failed = <ReviewStore>{};
+  final _failures = <ReviewStore, _ReviewFailure>{};
   final _versionLoading = <(ReviewStore, StoreVersionKind)>{};
   final _versionErrors = <(ReviewStore, StoreVersionKind), String>{};
   final _queriedPackages = <ReviewStore, String>{};
@@ -44,8 +44,19 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
   @override
   void initState() {
     super.initState();
+    // Choose the scope before build watches the provider to avoid loading
+    // general credentials before we know whether the project has its own.
+    final workspace = ref.read(fvmControllerProvider);
+    final path = workspace.selectedManagedProjectPath;
+    if (path != null &&
+        workspace.managedProjects.any(
+          (project) => project.path == path && project.pathExists,
+        )) {
+      _projectPath = path;
+      _working = true;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && widget.visible) unawaited(_openInitialProject());
+      if (mounted) unawaited(_openInitialProject());
     });
   }
 
@@ -62,27 +73,23 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
   }
 
   Future<void> _openInitialProject() async {
-    final workspace = ref.read(fvmControllerProvider);
-    final path = workspace.selectedManagedProjectPath;
-    if (path != null &&
-        workspace.managedProjects.any(
-          (project) => project.path == path && project.pathExists,
-        )) {
-      final profile = await ref
+    final path = _projectPath;
+    if (path != null) {
+      final empty = await ref
           .read(_storeCredentialProfile(path).future)
           .then(
-            (value) => value,
-            onError: (Object _, StackTrace _) =>
-                const <ReviewStore, List<String>>{},
+            (value) => !value.hasSavedEntries,
+            // A denied read is not an empty project. Keep its local APKs and
+            // retry button without requesting access to a different profile.
+            onError: (Object _, StackTrace _) => false,
           );
-      if (!mounted || !widget.visible) return;
-      if (profile.isNotEmpty &&
-          !_working &&
-          _projectPath == null &&
-          _manualPackage == null) {
+      if (!mounted) return;
+      if (!empty) {
         await _scanProject(path);
         return;
       }
+      _clearSelection();
+      _finishOperation();
     }
     _requestOnlineRefresh();
   }
@@ -256,7 +263,7 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
               ? '已提交'
               : task.label;
           if (task.reviewState == StoreReviewState.processingFailed) {
-            _failed.add(ReviewStore.oppo);
+            _failures[ReviewStore.oppo] = _ReviewFailure.operation;
           }
         });
         return;
@@ -275,7 +282,20 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
             ? null
             : versionCode,
       );
-      if (current()) setState(() => _status[key] = result);
+      if (!current()) return;
+      setState(() {
+        _status[key] = result;
+        // A submission on the website can supersede a local draft check.
+        // Only clear that warning for the same package and version.
+        final store = key.$1;
+        final artifact = _uploads[store]?.artifact;
+        if (_failures[store]?.isDraftCheck == true &&
+            artifact?.packageName == packageName &&
+            _alreadySubmitted(store, result)) {
+          _failures.remove(store);
+          _feedback.remove(store);
+        }
+      });
     } on VivoDetailsProcessing {
       if (current()) {
         setState(() {
@@ -438,7 +458,7 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
         _cancelVersionRefresh();
         _status.removeWhere((key, _) => key.$1 == store);
         _feedback.remove(store);
-        _failed.remove(store);
+        _failures.remove(store);
       });
     } on Object catch (error) {
       if (mounted) setState(() => _problem = _message(error));
@@ -476,7 +496,7 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
     _queriedPackages.clear();
     _status.clear();
     _feedback.clear();
-    _failed.clear();
+    _failures.clear();
     _uploads.clear();
     _missingReferences.clear();
   }
@@ -501,7 +521,7 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
     if (!mounted || !changed || scope != _credentialScope) return;
     final profile = await ref
         .read(_storeCredentialProfile(scope).future)
-        .onError((_, _) => const <ReviewStore, List<String>>{});
+        .onError((_, _) => StoreCredentialProfile(const {}));
     if (!mounted || scope != _credentialScope) return;
     final after = profile[store];
     final sameAccount =
@@ -520,7 +540,7 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
             (!sameAccount || key.$2 == StoreVersionKind.online),
       );
       _feedback.remove(store);
-      _failed.remove(store);
+      _failures.remove(store);
       _missingReferences.remove(store);
       if (!sameAccount) _uploads.remove(store);
     });
@@ -843,7 +863,7 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
       _uploads[store] = selected;
       _missingReferences.remove(store);
       _feedback.remove(store);
-      _failed.remove(store);
+      _failures.remove(store);
       _status.removeWhere((key, _) => key.$1 == store);
     });
     _requestOnlineRefresh();
@@ -1148,21 +1168,41 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
     _working = true;
     _activeStore = store;
     _uploading = uploading;
-    _failed.remove(store);
+    _failures.remove(store);
     _feedback[store] = message;
   });
+
+  bool _alreadySubmitted(ReviewStore store, StoreVersionStatus status) =>
+      status.code != null &&
+      status.code == _uploads[store]?.artifact.versionCode &&
+      (status.reviewing ||
+          status.reviewState == StoreReviewState.approved ||
+          status.label == '已上架');
 
   void _showOperationError(ReviewStore store, Object error) {
     if (mounted) {
       setState(() {
-        if (error is StoreReviewInProgress) {
+        final status = switch (error) {
+          StoreReviewInProgress(:final status) => status,
+          HonorDraftUnconfirmed(:final status) => status,
+          _ => null,
+        };
+        if (status != null) {
           final key = (store, StoreVersionKind.review);
-          _status[key] = error.status;
+          _status[key] = status;
           _versionErrors.remove(key);
-          _feedback.remove(store);
-          return;
+          if (status.reviewing || _alreadySubmitted(store, status)) {
+            _feedback.remove(store);
+            return;
+          }
         }
-        _failed.add(store);
+        if (error is HonorDraftUnconfirmed) {
+          _failures[store] = error.conflict
+              ? _ReviewFailure.draftConflict
+              : _ReviewFailure.draftPending;
+        } else {
+          _failures[store] = _ReviewFailure.operation;
+        }
         _feedback[store] = _message(error);
       });
     }
@@ -1304,7 +1344,7 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
       }
     });
     final credentials =
-        profile.asData?.value ?? const <ReviewStore, List<String>>{};
+        profile.asData?.value ?? StoreCredentialProfile(const {});
     return WorkbenchScrollPage(
       child: Form(
         key: _form,
@@ -1313,12 +1353,7 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
           children: [
             const WorkbenchPageHeader(title: '发布提审'),
             const SizedBox(height: AppSpacing.lg),
-            _releaseSetup(
-              projects,
-              availableProjects,
-              projectPath,
-              profile.hasError,
-            ),
+            _releaseSetup(projects, availableProjects, projectPath, profile),
             const SizedBox(height: AppSpacing.sectionGap),
             _storeToolbar(credentials),
             const SizedBox(height: AppSpacing.md),
@@ -1331,7 +1366,7 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
 
   Widget _storeGrid(
     bool hasProject,
-    Map<ReviewStore, List<String>> credentials,
+    StoreCredentialProfile credentials,
     bool loadingCredentials,
   ) => LayoutBuilder(
     builder: (context, constraints) {
@@ -1374,7 +1409,8 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
     },
   );
 
-  Widget _storeToolbar(Map<ReviewStore, List<String>> credentials) {
+  Widget _storeToolbar(StoreCredentialProfile credentials) {
+    final waiting = credentials.isEmpty && credentials.hasSavedEntries;
     final hasTargets =
         _projectPath != null ||
         _packages.isNotEmpty ||
@@ -1399,12 +1435,12 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
           icon: const Icon(Icons.refresh),
         ),
         OutlinedButton.icon(
-          onPressed: _bulkUpload,
+          onPressed: waiting ? null : _bulkUpload,
           icon: const Icon(Icons.file_upload_outlined),
           label: const Text('批量上传'),
         ),
         FilledButton.icon(
-          onPressed: () => _submitChannels(ReviewStore.values),
+          onPressed: waiting ? null : () => _submitChannels(ReviewStore.values),
           icon: const Icon(Icons.send_outlined),
           label: const Text('批量提审'),
         ),
@@ -1441,9 +1477,10 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
     List<FlutterProject> projects,
     List<FlutterProject> availableProjects,
     String? projectPath,
-    bool credentialError,
+    AsyncValue<StoreCredentialProfile> profile,
   ) {
     final theme = Theme.of(context);
+    final access = profile.asData?.value;
     return WorkbenchPanel(
       title: '发布配置',
       icon: Icons.inventory_2_outlined,
@@ -1548,7 +1585,7 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
                           _projectPath == null ? '清除 APK' : '切换为手动选包',
                         ),
                       ),
-                    if (credentialError)
+                    if (profile.hasError)
                       TextButton.icon(
                         onPressed: () => ref.invalidate(
                           _storeCredentialProfile(_credentialScope),
@@ -1574,6 +1611,15 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
                   (text ?? '').trim().isEmpty ? '请输入更新描述' : null,
             ),
           ),
+          if (access != null &&
+              (access.locked || access.pending.isNotEmpty)) ...[
+            const SizedBox(height: AppSpacing.sm),
+            _StoreAuthorizationNotice(
+              profile: access,
+              scope: _credentialScope,
+              enabled: !_working && !profile.isLoading,
+            ),
+          ],
           if (_working && _activeStore == null) ...[
             const SizedBox(height: AppSpacing.sm),
             const LinearProgressIndicator(),
@@ -1596,17 +1642,19 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
   Widget _storeCard(
     ReviewStore store,
     bool hasProject,
-    Map<ReviewStore, List<String>> credentials,
+    StoreCredentialProfile credentials,
     bool loadingCredentials, {
     required bool sideBySideVersions,
   }) {
     final ready = credentials.containsKey(store);
+    final locked = credentials.needsAuthorization(store);
     final receipt = _record?.channels[store.name];
     final combined = store == ReviewStore.xiaomi;
     final uploaded = _isUploaded(store, credentials);
     final apk = uploaded ? _uploadedInfo(_uploads[store]!) : _packages[store];
     final busy = _activeStore == store;
-    final failed = _failed.contains(store);
+    final failure = _failures[store];
+    final failed = failure != null && failure != _ReviewFailure.draftPending;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final code = int.tryParse(apk?.versionCode ?? '') ?? receipt?.versionCode;
@@ -1630,9 +1678,14 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
     final submitted = _feedback[store] == '已提交' || receiptState == '已提交';
     final (stage, tone) = switch (true) {
       _ when busy => ('处理中', _ReviewTone.active),
+      _ when locked => ('待授权', _ReviewTone.warning),
       _ when task?.reviewState == StoreReviewState.processingFailed => (
         '发布处理失败',
         _ReviewTone.error,
+      ),
+      _ when failure?.isDraftCheck == true => (
+        'APK 已上传 · 未提审',
+        failed ? _ReviewTone.error : _ReviewTone.warning,
       ),
       _
           when failed &&
@@ -1731,8 +1784,12 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
                 icon: const Icon(Icons.history, size: 19),
               ),
               IconButton(
-                tooltip: ready ? '修改凭证' : '配置凭证',
-                onPressed: _working || loadingCredentials
+                tooltip: locked
+                    ? '待授权'
+                    : ready
+                    ? '修改凭证'
+                    : '配置凭证',
+                onPressed: _working || loadingCredentials || locked
                     ? null
                     : () => _configure(store),
                 icon: const Icon(Icons.key_outlined, size: 19),
@@ -1819,18 +1876,26 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
             spacing: AppSpacing.sm,
             runSpacing: AppSpacing.xs,
             children: [
-              OutlinedButton.icon(
-                onPressed: () => _upload(store),
-                icon: const Icon(Icons.file_upload_outlined, size: 18),
-                label: Text(
-                  combined ? '准备 APK' : (uploaded ? '重新上传 APK' : '上传 APK'),
+              if (credentials.pending.contains(store))
+                _AuthorizeStoreButton(
+                  scope: _credentialScope,
+                  store: store,
+                  enabled: !_working && !loadingCredentials,
+                )
+              else ...[
+                OutlinedButton.icon(
+                  onPressed: locked ? null : () => _upload(store),
+                  icon: const Icon(Icons.file_upload_outlined, size: 18),
+                  label: Text(
+                    combined ? '准备 APK' : (uploaded ? '重新上传 APK' : '上传 APK'),
+                  ),
                 ),
-              ),
-              FilledButton.icon(
-                onPressed: () => _submit(store),
-                icon: const Icon(Icons.send_outlined, size: 18),
-                label: Text(combined ? '上传并提审' : '提交审核'),
-              ),
+                FilledButton.icon(
+                  onPressed: locked ? null : () => _submit(store),
+                  icon: const Icon(Icons.send_outlined, size: 18),
+                  label: Text(combined ? '上传并提审' : '提交审核'),
+                ),
+              ],
             ],
           ),
         ],
@@ -2036,6 +2101,14 @@ class _StoreReviewPageState extends ConsumerState<_StoreReviewPage> {
       ),
     );
   }
+}
+
+enum _ReviewFailure {
+  operation,
+  draftPending,
+  draftConflict;
+
+  bool get isDraftCheck => this != operation;
 }
 
 enum _ReviewTone { neutral, active, success, warning, error }

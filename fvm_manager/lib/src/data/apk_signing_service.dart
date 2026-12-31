@@ -10,6 +10,7 @@ class ApkInfo {
   const ApkInfo({
     required this.path,
     required this.name,
+    this.appName = '',
     this.packageName = '',
     this.channel = '未知',
     this.gdtChannel = '',
@@ -20,6 +21,7 @@ class ApkInfo {
 
   final String path;
   final String name;
+  final String appName;
   final String packageName;
   final String channel;
   final String gdtChannel;
@@ -30,6 +32,7 @@ class ApkInfo {
   ApkInfo copyWith({String? outputName}) => ApkInfo(
     path: path,
     name: name,
+    appName: appName,
     packageName: packageName,
     channel: channel,
     gdtChannel: gdtChannel,
@@ -281,6 +284,7 @@ class ApkSigningService {
 
     String channel = '未知';
     String gdtChannel = '';
+    String appName = '';
     String packageName = '';
     String versionName = '';
     String versionCode = '';
@@ -296,6 +300,8 @@ class ApkSigningService {
         final xmlOut = xmlResult.stdout;
         channel = _extractMetaValue(xmlOut, 'CHANNEL_NAME') ?? '未知';
         gdtChannel = _extractMetaValue(xmlOut, 'gdt_action_channel_id') ?? '';
+        // aapt badging can omit a literal (non-resource) application label.
+        appName = _literalApplicationLabel(xmlOut);
       }
     } on Object {
       // ignore
@@ -310,6 +316,12 @@ class ApkSigningService {
       );
       if (badgingResult.exitCode == 0) {
         final badging = badgingResult.stdout;
+        appName =
+            RegExp(
+              r"^application-label:'(.+)'\s*$",
+              multiLine: true,
+            ).firstMatch(badging)?.group(1)?.trim() ??
+            appName;
         final firstLine = badging.split('\n').first;
         packageName =
             RegExp(
@@ -328,12 +340,27 @@ class ApkSigningService {
     return ApkInfo(
       path: normalizedPath,
       name: name,
+      appName: appName,
       packageName: packageName,
       channel: channel,
       gdtChannel: gdtChannel,
       versionName: versionName,
       versionCode: versionCode,
     );
+  }
+
+  String _literalApplicationLabel(String xmlOutput) {
+    var inApplication = false;
+    for (final line in const LineSplitter().convert(xmlOutput)) {
+      final entry = line.trimLeft();
+      if (entry.startsWith('E: ')) {
+        if (inApplication) break;
+        inApplication = entry.startsWith('E: application ');
+      } else if (inApplication && entry.startsWith('A: android:label(')) {
+        return RegExp(r'Raw: "(.*)"').firstMatch(entry)?.group(1)?.trim() ?? '';
+      }
+    }
+    return '';
   }
 
   String? _extractMetaValue(String xmlOutput, String metaName) {

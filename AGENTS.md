@@ -67,6 +67,8 @@ python3 scripts/release.py 1.2.12+18 --note "新增功能说明" --note "优化�
 - `fvm_manager/lib/src/data/distribution_service.dart` 的 `DistributionService.scanArtifacts` 使用已有的 `crypto` 按文件类型、大小和 SHA-256 合并相同构建产物。`DistributionArtifact.copies` 保存折叠的副本，单项删除把确认框列出的文件交给 `deleteArtifacts`。手动添加的外部文件只从列表移除。
 - 清理整个项目的 `build` 目录（含缓存）复用 `FvmController.clearProjectBuildDirectory` 和 `LocalProjectService.clearBuildDirectory`。产物中心完成操作后重新绑定 `BuildDirectoryWatcher`，刷新列表和构建历史。文件清单和目录路径使用 `presentation/confirm_dialog.dart` 的 `confirmDeletion` 展示。
 - 蒲公英和 fir.im 共用 `distribution_page.dart` 的 `_UploadProgress` 和 `confirmDeletion`。在 `FvmController` 中为每次上传创建独立的 `DistributionUpload`，用 Dio 的 `CancelToken` 中断该渠道的请求。确认框绑定原任务，任务结束时关闭。文件发出后只停止等待平台结果，不能撤回已收到的安装包。
+- 「工具 → 分发上传」使用 `distribution_upload_page.dart` 和 `local_distribution.dart`。通过 `DistributionService.chooseApk` 单选本地文件，复用 `ApkSigningService.extractApkInfo` 读取应用名称、包名和版本。各平台的 `localUploadProvider` 单独管理账号、任务和下载链接，默认使用全局账号。选项目时只使用该项目对应平台的凭据，不切换项目、不套用项目版本或回写下载地址。
+- 全局分发账号在设置和独立工具中共用 `_DistributionAccountSettings`。上传复用 `PgyerService`、`FirService`、`_PgyerInstallTypeField` 和 `_UploadProgress`。本机未能读出包名或版本时，检查 APK 中的 AndroidManifest.xml 后可传蒲公英，fir.im 需先读取完整信息。
 
 ## 签名凭据复用入口
 
@@ -76,9 +78,12 @@ python3 scripts/release.py 1.2.12+18 --note "新增功能说明" --note "优化�
 ## 发布提审复用入口
 
 - `fvm_manager/lib/src/data/store_review_service.dart` 管理提审记录、共享描述和文件校验。渠道接口集中在 `store_review_channels.dart`，复用 Dio、crypto、encrypt 与 archive。
+- 荣耀草稿选择和提审前核对共用 `_Honor._boundApk`，所有 APK 条目须给出相同且有效的 SHA-256。`_confirmDraft` 只重查版本和文件详情，旧版审核通过记录不能证明新包冲突。未确认时用 `HonorDraftUnconfirmed` 保留上传结果，不自动重传、重新绑定或提审。接口见[荣耀 API 传包服务指引](https://developer.honor.com/cn/doc/guides/101359)。
 - OPPO 截图处理见 `fvm_manager/lib/src/data/oppo_screenshots.dart`。系统命令通过同目录的 `ProcessRunner` 执行，macOS 使用 sips，Windows 使用 PowerShell 和 System.Drawing。
 - OPPO 普通包提审使用独立的软件版权证明 `copyright_url`。选定图片时通过文件上传接口取得地址，否则复用官网已有字段。不要用电子证书 PDF 覆盖图片。发布请求受理后只查询 `app/task-state`，不要自动重发 `app/upd`。线上版本缓存只保存已验证的版本号，展示前重新核对状态 111。
 - 设置和发布页共用 `_StoreCredentialDialog`，文件选择复用 `file_selector` 的 `openFile`。项目凭证由 `StoreReviewCredentials` 保存。
+- macOS 商店凭证复用 `store_review_credentials.dart` 的 `StoreReviewKeychain`。每个项目和通用配置分别使用一条 `.profile-v2` 记录。读取和自动合并默认禁止系统交互，钥匙串操作串行执行并恢复原交互设置。仅在合并记录不存在时静默检查旧凭证，全部可读后再合并。保留旧数据，明确移除某个商店时一并移除它的旧记录。Windows 继续按商店使用 DPAPI。
+- 设置和发布提审共用 `_storeCredentialProfile` 和 `_AuthorizeStoreButton`。用 `StoreCredentialProfile.hasSavedEntries` 区分待授权和未配置，项目待授权时保留当前选包和项目。只有用户点击授权才通过 `StoreReviewCredentials.authorize` 读取一条指定记录，取消后保留已授权商店，不排队或自动重试。
 - 小米和 vivo 的测试账号、附件格式校验复用 `fvm_manager/lib/src/data/store_review_materials.dart`。可选提交资料追加到凭证末尾，旧配置由 `ReviewStore.expandCredentials` 补齐。未选附件时省略对应字段。
 - vivo 文件直传使用 `app.upload.apk.app` 的流水号，确认提审后调用 `app.sync.update.app`。检查 `code` 和 `subCode`。审核用 `app.query.details`，线上版本优先用独立账号和密钥调用 `get-online-version`，参见 [vivo 商店更新](https://dev.vivo.com.cn/documentCenter/doc/240) 的安卓厂商通用技术文档第 1.4 节。仅有传包凭证时，详情需同时满足审核通过和已上架。历史版本明确标注上次确认。
 - 小米 `/dev/push` 同时上传和提审，`/dev/query` 的 `onlineVersionCode` 为 0 表示未上架，不能用 `updateVersion` 推断审核状态。各渠道的本机提交记录、传包任务和小米最新推送信息在 APK 区域展示，不填充审核版本。

@@ -12,7 +12,6 @@ import 'package:flutter_manager/src/data/appearance_preferences.dart';
 import 'package:flutter_manager/src/data/signing_preferences.dart';
 import 'package:flutter_manager/src/data/distribution_service.dart';
 import 'package:flutter_manager/src/data/store_review_credentials.dart';
-import 'package:flutter_manager/src/data/store_review_service.dart';
 import 'package:flutter_manager/src/data/build_history_repository.dart';
 import 'package:flutter_manager/src/domain/build_history_models.dart';
 import 'package:flutter_manager/src/data/apk_install_service.dart';
@@ -157,7 +156,8 @@ class _Artifacts extends DistributionService {
 
 class _ReviewCredentials extends StoreReviewCredentials {
   @override
-  Future<Map<ReviewStore, List<String>>> load(String scope) async => const {};
+  Future<StoreCredentialProfile> load(String scope) async =>
+      StoreCredentialProfile(const {});
 }
 
 class _History extends BuildHistoryRepository {
@@ -431,6 +431,7 @@ void main() {
           'Flutter 版本',
           '项目管理',
           '产物中心',
+          '分发上传',
           'APK 签名',
           'APK 安装',
           '应用签名',

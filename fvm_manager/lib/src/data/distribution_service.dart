@@ -362,28 +362,40 @@ class DistributionService {
     return published;
   }
 
-  Future<DistributionArtifact?> chooseArtifact() async {
+  Future<DistributionArtifact?> chooseArtifact() => _chooseFile(apkOnly: false);
+
+  Future<DistributionArtifact?> chooseApk() => _chooseFile(apkOnly: true);
+
+  Future<DistributionArtifact?> _chooseFile({required bool apkOnly}) async {
     final selected = await openFile(
       acceptedTypeGroups: [
         XTypeGroup(
-          label: '可分发安装包',
-          extensions: _extensions.keys.toList(growable: false),
+          label: apkOnly ? 'APK 文件' : '可分发安装包',
+          extensions: apkOnly
+              ? const ['apk']
+              : _extensions.keys.toList(growable: false),
         ),
       ],
-      confirmButtonText: '选择安装包',
+      confirmButtonText: apkOnly ? '选择 APK 文件' : '选择安装包',
     );
     if (selected == null) return null;
     final file = File(selected.path);
     final name = _fileName(file.path);
     final type = _typeOf(name);
-    if (type == null) throw Exception('不支持该文件类型：$name');
+    if (type == null || (apkOnly && type != DistributionArtifactType.apk)) {
+      throw Exception('不支持该文件类型：$name');
+    }
     final stat = await file.stat();
+    if (apkOnly && (stat.type != FileSystemEntityType.file || stat.size == 0)) {
+      throw Exception('文件不存在或为空，请重新选择');
+    }
     return DistributionArtifact(
       path: file.path,
       name: name,
       type: type,
       size: stat.size,
       modified: stat.modified,
+      changed: stat.changed,
     );
   }
 

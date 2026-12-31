@@ -14,8 +14,6 @@ class _SettingsPageState extends ConsumerState<_SettingsPage> {
   final _signingKey = GlobalKey();
   Timer? _highlightTimer;
   bool _highlight = false;
-  late final TextEditingController _pgyerApiKeyController;
-  late final TextEditingController _firApiTokenController;
 
   @override
   void initState() {
@@ -39,16 +37,11 @@ class _SettingsPageState extends ConsumerState<_SettingsPage> {
         });
       });
     }
-    final env = ref.read(pubEnvironmentServiceProvider);
-    _pgyerApiKeyController = TextEditingController(text: env.globalPgyerApiKey);
-    _firApiTokenController = TextEditingController(text: env.globalFirApiToken);
   }
 
   @override
   void dispose() {
     _highlightTimer?.cancel();
-    _pgyerApiKeyController.dispose();
-    _firApiTokenController.dispose();
     super.dispose();
   }
 
@@ -274,81 +267,14 @@ class _SettingsPageState extends ConsumerState<_SettingsPage> {
           ),
           const SizedBox(height: 6),
           Text(
-            '配置全局的分发平台 API Key，所有项目共享。项目中配置的 Key 优先级更高。',
+            '分发上传默认使用全局账号。产物中心优先使用当前项目的账号。',
             style: TextStyle(
               color: Theme.of(context).colorScheme.onSurfaceVariant,
               fontSize: 13,
             ),
           ),
           const SizedBox(height: 12),
-          WorkbenchSection(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: WorkbenchSplitSections(
-                breakpoint: 840,
-                leading: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    TextField(
-                      controller: _pgyerApiKeyController,
-                      decoration: InputDecoration(
-                        labelText: '蒲公英 API Key',
-                        hintText: '在蒲公英官网获取',
-                        border: const OutlineInputBorder(),
-                        prefixIcon: const Icon(Icons.cloud_upload_outlined),
-                        suffixIcon: IconButton(
-                          tooltip: '如何获取蒲公英 API Key',
-                          onPressed: () => _showPgyerApiKeyHelp(context, ref),
-                          icon: const Icon(Icons.help_outline),
-                        ),
-                      ),
-                      onSubmitted: (value) => _savePgyerApiKey(value.trim()),
-                    ),
-                    const SizedBox(height: 8),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton(
-                        onPressed: () => _savePgyerApiKey(
-                          _pgyerApiKeyController.text.trim(),
-                        ),
-                        child: const Text('保存蒲公英 Key'),
-                      ),
-                    ),
-                  ],
-                ),
-                trailing: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    TextField(
-                      controller: _firApiTokenController,
-                      decoration: InputDecoration(
-                        labelText: 'fir.im API Token',
-                        hintText: '在 fir.im 个人设置中获取',
-                        border: const OutlineInputBorder(),
-                        prefixIcon: const Icon(Icons.rocket_launch_outlined),
-                        suffixIcon: IconButton(
-                          tooltip: '如何获取 fir.im API Token',
-                          onPressed: () => _showFirApiTokenHelp(context, ref),
-                          icon: const Icon(Icons.help_outline),
-                        ),
-                      ),
-                      onSubmitted: (value) => _saveFirApiToken(value.trim()),
-                    ),
-                    const SizedBox(height: 8),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton(
-                        onPressed: () => _saveFirApiToken(
-                          _firApiTokenController.text.trim(),
-                        ),
-                        child: const Text('保存 fir.im Token'),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
+          const _DistributionAccountSettings(),
           const SizedBox(height: 24),
           const WorkbenchSectionHeading(
             title: '应用信息',
@@ -389,6 +315,103 @@ class _SettingsPageState extends ConsumerState<_SettingsPage> {
       ),
     );
   }
+}
+
+class _DistributionAccountSettings extends ConsumerStatefulWidget {
+  const _DistributionAccountSettings();
+
+  @override
+  ConsumerState<_DistributionAccountSettings> createState() =>
+      _DistributionAccountSettingsState();
+}
+
+class _DistributionAccountSettingsState
+    extends ConsumerState<_DistributionAccountSettings> {
+  late final TextEditingController _pgyerApiKeyController;
+  late final TextEditingController _firApiTokenController;
+
+  @override
+  void initState() {
+    super.initState();
+    final env = ref.read(pubEnvironmentServiceProvider);
+    _pgyerApiKeyController = TextEditingController(text: env.globalPgyerApiKey);
+    _firApiTokenController = TextEditingController(text: env.globalFirApiToken);
+  }
+
+  @override
+  void dispose() {
+    _pgyerApiKeyController.dispose();
+    _firApiTokenController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => WorkbenchSection(
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: WorkbenchSplitSections(
+        breakpoint: 840,
+        leading: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: _pgyerApiKeyController,
+              decoration: InputDecoration(
+                labelText: '蒲公英 API Key',
+                hintText: '在蒲公英官网获取',
+                border: const OutlineInputBorder(),
+                prefixIcon: const Icon(Icons.cloud_upload_outlined),
+                suffixIcon: IconButton(
+                  tooltip: '如何获取蒲公英 API Key',
+                  onPressed: () => _showPgyerApiKeyHelp(context, ref),
+                  icon: const Icon(Icons.help_outline),
+                ),
+              ),
+              onSubmitted: (value) => _savePgyerApiKey(value.trim()),
+            ),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: () =>
+                    _savePgyerApiKey(_pgyerApiKeyController.text.trim()),
+                child: const Text('保存蒲公英 Key'),
+              ),
+            ),
+          ],
+        ),
+        trailing: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: _firApiTokenController,
+              decoration: InputDecoration(
+                labelText: 'fir.im API Token',
+                hintText: '在 fir.im 个人设置中获取',
+                border: const OutlineInputBorder(),
+                prefixIcon: const Icon(Icons.rocket_launch_outlined),
+                suffixIcon: IconButton(
+                  tooltip: '如何获取 fir.im API Token',
+                  onPressed: () => _showFirApiTokenHelp(context, ref),
+                  icon: const Icon(Icons.help_outline),
+                ),
+              ),
+              onSubmitted: (value) => _saveFirApiToken(value.trim()),
+            ),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: () =>
+                    _saveFirApiToken(_firApiTokenController.text.trim()),
+                child: const Text('保存 fir.im Token'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 
   Future<void> _savePgyerApiKey(String apiKey) async {
     await ref.read(fvmControllerProvider.notifier).setGlobalPgyerApiKey(apiKey);

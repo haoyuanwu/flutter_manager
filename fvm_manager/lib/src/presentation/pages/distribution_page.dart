@@ -1885,6 +1885,37 @@ class _PgyerTile extends ConsumerWidget {
   }
 }
 
+class _PgyerInstallTypeField extends StatelessWidget {
+  const _PgyerInstallTypeField({required this.value, required this.onChanged});
+
+  final PgyerInstallType value;
+  final ValueChanged<PgyerInstallType>? onChanged;
+
+  @override
+  Widget build(BuildContext context) =>
+      DropdownButtonFormField<PgyerInstallType>(
+        initialValue: value,
+        isExpanded: true,
+        decoration: const InputDecoration(
+          labelText: '安装方式',
+          border: OutlineInputBorder(),
+        ),
+        items: const [
+          DropdownMenuItem(value: PgyerInstallType.public, child: Text('公开安装')),
+          DropdownMenuItem(
+            value: PgyerInstallType.password,
+            child: Text('密码安装'),
+          ),
+          DropdownMenuItem(value: PgyerInstallType.invite, child: Text('邀请安装')),
+        ],
+        onChanged: onChanged == null
+            ? null
+            : (next) {
+                if (next != null) onChanged!(next);
+              },
+      );
+}
+
 class _PgyerConfigDialog extends ConsumerStatefulWidget {
   const _PgyerConfigDialog({required this.project});
 
@@ -1943,31 +1974,9 @@ class _PgyerConfigDialogState extends ConsumerState<_PgyerConfigDialog> {
               ),
             ),
             const SizedBox(height: 16),
-            DropdownButtonFormField<PgyerInstallType>(
-              initialValue: _installType,
-              decoration: const InputDecoration(
-                labelText: '安装方式',
-                border: OutlineInputBorder(),
-              ),
-              items: const [
-                DropdownMenuItem(
-                  value: PgyerInstallType.public,
-                  child: Text('公开安装'),
-                ),
-                DropdownMenuItem(
-                  value: PgyerInstallType.password,
-                  child: Text('密码安装'),
-                ),
-                DropdownMenuItem(
-                  value: PgyerInstallType.invite,
-                  child: Text('邀请安装'),
-                ),
-              ],
-              onChanged: (value) {
-                if (value != null) {
-                  setState(() => _installType = value);
-                }
-              },
+            _PgyerInstallTypeField(
+              value: _installType,
+              onChanged: (value) => setState(() => _installType = value),
             ),
             if (_installType == PgyerInstallType.password) ...[
               const SizedBox(height: 16),

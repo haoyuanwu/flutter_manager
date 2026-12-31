@@ -848,13 +848,14 @@ class StoreReviewService {
         state,
       );
       Future<void> beforeSubmit() async {
+        if (store == ReviewStore.honor) onProgress('提交审核…');
         receipts[store.name] = receipt('提交结果待确认');
         await _save(recordFile, sent);
       }
 
       try {
         if (submitRequest case final send?) {
-          onProgress('提交审核…');
+          onProgress(store == ReviewStore.honor ? '正在核对荣耀草稿…' : '提交审核…');
           await send(notes, beforeSubmit);
         } else {
           onProgress('上传 APK 并提交审核…');

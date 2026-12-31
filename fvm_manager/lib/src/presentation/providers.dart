@@ -13,7 +13,7 @@ import 'package:desktop_multi_window/desktop_multi_window.dart'
     show WindowChannelException;
 import 'package:dio/dio.dart';
 import 'package:file_selector/file_selector.dart';
-import 'package:flutter/foundation.dart' show mapEquals;
+import 'package:flutter/foundation.dart' show compute, mapEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -54,6 +54,8 @@ import '../data/apk_signing_service.dart';
 import '../data/apk_install_service.dart';
 import '../data/build_directory_watcher.dart';
 import '../data/signing_info_service.dart';
+
+part 'local_distribution.dart';
 
 final dioProvider = Provider<Dio>(
   (ref) => Dio(
@@ -5264,12 +5266,22 @@ class FvmController extends Notifier<FvmState> {
 
   Future<void> setGlobalPgyerApiKey(String apiKey) async {
     await ref.read(pubEnvironmentServiceProvider).setGlobalPgyerApiKey(apiKey);
+    if (ref.mounted) {
+      ref.invalidate(
+        globalDistributionConfiguredProvider(LocalDistributionChannel.pgyer),
+      );
+    }
   }
 
   Future<void> setGlobalFirApiToken(String apiToken) async {
     await ref
         .read(pubEnvironmentServiceProvider)
         .setGlobalFirApiToken(apiToken);
+    if (ref.mounted) {
+      ref.invalidate(
+        globalDistributionConfiguredProvider(LocalDistributionChannel.fir),
+      );
+    }
   }
 
   Future<void> setInnoCompilerPath(String path) async {
